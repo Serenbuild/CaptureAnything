@@ -108,10 +108,13 @@ final class Joiner {
 enum TextReader {
     struct Line {
         let text: String
-        let x, y, height: CGFloat
+        let rect: CGRect
+        var x: CGFloat { rect.minX }
+        var y: CGFloat { rect.midY }
+        var height: CGFloat { rect.height }
     }
 
-    static func read(_ image: CGImage) throws -> String {
+    static func lines(_ image: CGImage) throws -> [Line] {
         var lines = [Line]()
         // Keep only lines whose center falls in the current tile's core.
         for start in stride(from: 0, to: image.height, by: 1800) {
@@ -134,18 +137,26 @@ enum TextReader {
                     let cy = CGFloat(y) + (1 - box.midY) * CGFloat(h)
                     guard cy >= CGFloat(start), cy < CGFloat(end),
                           let text = obs.topCandidates(1).first?.string, !text.isEmpty else { continue }
-                    lines.append(Line(text: text, x: box.minX, y: cy, height: box.height * CGFloat(h)))
+                    lines.append(Line(text: text, rect: CGRect(
+                        x: box.minX * CGFloat(image.width), y: CGFloat(y)+(1-box.maxY)*CGFloat(h),
+                        width: box.width*CGFloat(image.width), height: box.height*CGFloat(h))))
                 }
             }
         }
         guard !lines.isEmpty else { throw CaptureError.text }
+        return lines
+    }
+    static func grouped(_ lines: [Line]) -> [[Line]] {
         var rows = [[Line]]()
         for line in lines.sorted(by: { $0.y < $1.y }) {
             if let first = rows.last?.first, line.y - first.y < 0.48 * min(first.height, line.height) {
                 rows[rows.count - 1].append(line)
             } else { rows.append([line]) }
         }
-        return rows.map { $0.sorted { $0.x < $1.x }.map { $0.text }.joined(separator: " ") }.joined(separator: "\n")
+        return rows.map { $0.sorted { $0.x < $1.x } }
+    }
+    static func read(_ image: CGImage) throws -> String {
+        try grouped(lines(image)).map { $0.map { $0.text }.joined(separator: " ") }.joined(separator: "\n")
     }
 }
 

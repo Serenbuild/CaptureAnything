@@ -49,6 +49,9 @@ final class Editor: NSObject, NSWindowDelegate {
     var back: NSButton!
     var forward: NSButton!
     var reader: NSButton!
+    var redact: NSButton!
+    var copyButton: NSButton!
+    var saveButton: NSButton!
     var done: ((String?) -> Void)?
     var notice: String?
     var reading = false
@@ -92,7 +95,7 @@ final class Editor: NSObject, NSWindowDelegate {
                 tools.setImage(img, forSegment: t.rawValue)
             } else { tools.setLabel(t.title, forSegment: t.rawValue) }
             tools.setToolTip(t.title, forSegment: t.rawValue)
-            tools.setWidth(36, forSegment: t.rawValue)
+            tools.setWidth(33, forSegment: t.rawValue)
         }
         tools.selectedSegment = 0
         colors.addItems(withTitles: ["红色","橙色","蓝色","绿色","黑色","白色"])
@@ -102,7 +105,9 @@ final class Editor: NSObject, NSWindowDelegate {
         widths.target = self; widths.action = #selector(setTool)
         back = button("撤销", self, #selector(undoOne))
         forward = button("重做", self, #selector(redoOne))
-        let top = NSStackView(views: [tools, colors, widths, back, forward])
+        redact = button("自动打码",self,#selector(autoCover))
+        redact.toolTip = "本地识别敏感信息，逐项确认后实色遮挡"
+        let top = NSStackView(views: [tools, colors, widths, back!, forward!, redact!])
         top.orientation = .horizontal
         top.spacing = 8
         scroll.hasVerticalScroller = true
@@ -116,12 +121,12 @@ final class Editor: NSObject, NSWindowDelegate {
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         reader = button("识别文字", self, #selector(ocr))
         reader.toolTip = "识别当前画面，检查后复制 ⌘T"
-        let saveButton = button("存为 PNG",self,#selector(save))
+        saveButton = button("存为 PNG",self,#selector(save))
         saveButton.toolTip = "⌘S"
-        let copy = button("复制图片",self,#selector(copyImage))
-        copy.keyEquivalent = "\r"
+        copyButton = button("复制图片",self,#selector(copyImage))
+        copyButton.keyEquivalent = "\r"
         let bottom = NSStackView(views: [button("−",self,#selector(smaller)),button("适宽",self,#selector(reset)),
-            button("＋",self,#selector(bigger)), status, reader, saveButton, copy])
+            button("＋",self,#selector(bigger)), status, reader!, saveButton!, copyButton!])
         bottom.orientation = .horizontal
         bottom.spacing = 8
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -151,8 +156,22 @@ final class Editor: NSObject, NSWindowDelegate {
     func show() { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
     func windowWillClose(_ notification: Notification) { done?(notice); done = nil }
     func refresh() {
-        back.isEnabled = !canvas.marks.isEmpty
-        forward.isEnabled = !canvas.undone.isEmpty
+        let available = !reading && !canvas.reviewing
+        copyButton.isEnabled = available
+        saveButton.isEnabled = available
+        reader.isEnabled = available
+        tools.isEnabled = available
+        colors.isEnabled = available
+        widths.isEnabled = available
+        redact.isEnabled = !reading
+        redact.title = canvas.reviewing ? "确认打码" : "自动打码"
+        back.isEnabled = available && !canvas.marks.isEmpty
+        forward.isEnabled = available && !canvas.undone.isEmpty
+        if canvas.reviewing {
+            status.stringValue = "将遮挡 \(canvas.candidates.count-canvas.skipped.count)/\(canvas.candidates.count) 处，点击框可切换"
+            return
+        }
+        if reading { status.stringValue = "正在本机识别…"; return }
         status.stringValue = "\(Int((canvas.zoom*100).rounded()))%   ·   \(canvas.tool.title)   ·   \(canvas.marks.count) 处标注"
     }
     @objc func setTool() {
@@ -169,7 +188,44 @@ final class Editor: NSObject, NSWindowDelegate {
         fit = min(3, max(1,scroll.contentSize.width-2)/CGFloat(canvas.image.width))
         canvas.resize(fit); refresh()
     }
+    @objc func autoCover() {
+        guard !reading else { return }
+        if canvas.reviewing {
+            let count = canvas.candidates.count - canvas.skipped.count
+            canvas.acceptMasks()
+            status.stringValue = "已遮挡 \(count) 处，请检查有无遗漏"
+            return
+        }
+        do {
+            let frame = try canvas.export()
+            reading = true
+            canvas.locked = true
+            refresh()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = Result { try Privacy.candidates(frame) }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.reading = false
+                    self.canvas.locked = false
+                    self.refresh()
+                    switch result {
+                    case .success(let boxes):
+                        guard let first = boxes.first else {
+                            self.status.stringValue = "未发现候选，请人工复核"
+                            return
+                        }
+                        self.canvas.candidates = boxes
+                        self.canvas.update()
+                        let z = self.canvas.zoom
+                        self.canvas.scrollToVisible(first.applying(CGAffineTransform(scaleX: z,y: z)))
+                    case .failure(let error): self.status.stringValue = error.localizedDescription
+                    }
+                }
+            }
+        } catch { status.stringValue = error.localizedDescription }
+    }
     @objc func copyImage() {
+        guard !reading, !canvas.reviewing else { NSSound.beep(); return }
         do {
             let bytes = try png(canvas.export())
             guard copyLocal(bytes, type: .png) else { status.stringValue = "无法写入剪贴板"; return }
@@ -178,6 +234,7 @@ final class Editor: NSObject, NSWindowDelegate {
         } catch { status.stringValue = error.localizedDescription }
     }
     @objc func save() {
+        guard !reading, !canvas.reviewing else { NSSound.beep(); return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         let formatter = DateFormatter()
@@ -192,16 +249,15 @@ final class Editor: NSObject, NSWindowDelegate {
         }
     }
     @objc func ocr() {
-        guard !reading, window.attachedSheet == nil else { return }
+        guard !reading, !canvas.reviewing, window.attachedSheet == nil else { return }
         do {
             let frame = try canvas.export()
             reading = true
-            reader.isEnabled = false
-            status.stringValue = "正在本机识别…"
-            canvas.isHidden = true
+            canvas.locked = true
+            refresh()
             recognize(frame) { [weak self] result in
                 guard let self else { return }
-                self.canvas.isHidden = false
+                self.canvas.locked = false
                 self.reading = false
                 self.reader.isEnabled = true
                 self.refresh()

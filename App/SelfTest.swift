@@ -16,7 +16,7 @@ func selfTest() throws {
     ctx.fill(CGRect(x: 20, y: h-50, width: 50, height: 50))
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-    for (label, y) in [("Capture 47582", 140), ("本地截图工具", 1830), ("Preview 73946", 2300)] {
+    for (label, y) in [("Capture 47582", 140), ("demo@example.com", 690), ("本地截图工具", 1830), ("Preview 73946", 2300)] {
         (label as NSString).draw(at: NSPoint(x: 80, y: h-y),
                                  withAttributes: [.font: NSFont.systemFont(ofSize: 58, weight: .medium),
                                                   .foregroundColor: NSColor.black])
@@ -43,5 +43,31 @@ func selfTest() throws {
     requireTest(compact.contains("47582") && compact.contains("73946"), "OCR at both ends")
     requireTest(compact.contains("本地截图工具"), "Chinese OCR")
     requireTest(compact.components(separatedBy: "本地截图工具").count == 2, "no duplicated overlap")
-    print("PASS: bitmap, PNG, redaction and tiled OCR")
+    for sample in ["138 0013 8000", "+86-13800138000", "demo@example.com", "11010119900307001X",
+                   "4111 1111 1111 1111", "验证码：4562", "密码：hello", "192.0.2.8"] {
+        requireTest(Privacy.kind(sample) != nil, "candidate " + sample)
+    }
+    requireTest(Privacy.kind("Capture 47582") == nil, "ordinary line")
+    let regions = try Privacy.candidates(paint)
+    requireTest(regions.contains { $0.contains(CGPoint(x: 200,y: 665)) }, "OCR to mask geometry")
+    let canvas = Canvas(image: paint, scale: 2)
+    canvas.candidates = regions
+    requireTest((try? canvas.export()) == nil, "review must precede export")
+    canvas.acceptMasks()
+    let covered = try canvas.export()
+    let cleaned = try TextReader.read(covered)
+    requireTest(!cleaned.contains("@") && cleaned.contains("47582"), "flattened OCR output")
+    canvas.step(back: true)
+    requireTest(canvas.marks.count == regions.count-1, "undo candidate")
+    canvas.step(back: false)
+    let r = CGRect(x: 0,y: 0,width: 150,height: 150)
+    var tile = Mark(tool: .pixelate,color: .black,line: 4,points: [.zero,CGPoint(x: 150,y: 150)])
+    tile.tile = mosaic(image,rect: r,block: 20)
+    requireTest(tile.tile?.size.width == 7, "mosaic downsample")
+    let other = Canvas(image: image,scale: 2)
+    other.commit(.cover(CGRect(x: 20,y: 0,width: 50,height: 50)))
+    other.commit(tile)
+    let combined = try other.export()
+    requireTest(red(combined) < 5, "mosaic cannot uncover redaction")
+    print("PASS: PNG, tiled OCR, privacy rules, review, undo, mask geometry and mosaic layering")
 }

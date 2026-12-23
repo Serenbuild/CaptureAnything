@@ -44,7 +44,7 @@ final class Selection: NSView {
         NSColor.black.withAlphaComponent(0.46).setFill()
         let shade = NSBezierPath(rect: bounds)
         shade.windingRule = .evenOdd
-        if !area.isEmpty { shade.appendRectSafe(area) }
+        if !area.isEmpty { shade.append(NSBezierPath(rect: area)) }
         shade.fill()
         if !area.isEmpty {
             NSColor.systemMint.setStroke()
@@ -90,6 +90,3 @@ final class Selection: NSView {
     }
 }
 
-private extension NSBezierPath {
-    func appendRectSafe(_ rect: NSRect) { append(NSBezierPath(rect: rect)) }
-}

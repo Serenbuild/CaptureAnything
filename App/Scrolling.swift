@@ -81,12 +81,13 @@ final class Scrolling: NSObject {
             do {
                 let frame = try await self.source.capture(self.area)
                 guard !self.closed else { return }
-                self.queue.async { [weak self] in
+                let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
                     let status = self.stitcher.push(frame)
                     let total = self.stitcher.rows
                     DispatchQueue.main.async { self.received(status, rows: total) }
                 }
+                self.queue.async(execute: work)
             } catch {
                 self.busy = false
                 if !self.closed { self.pause("采集失败，已保留上次结果") }

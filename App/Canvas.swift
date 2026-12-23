@@ -1,13 +1,13 @@
 import AppKit
 
 enum Tool: Int, CaseIterable {
-    case rectangle, oval, arrow, pen, highlight, text, number, mask
+    case rectangle, oval, arrow, pen, highlight, text, number, pixelate, mask
     var title: String {
-        ["矩形", "椭圆", "箭头", "画笔", "高亮", "文字", "序号", "遮挡"][rawValue]
+        ["矩形", "椭圆", "箭头", "画笔", "高亮", "文字", "序号", "马赛克", "实色遮挡"][rawValue]
     }
     var symbol: String {
         ["rectangle","circle","arrow.up.right","pencil.tip","highlighter","textformat",
-         "1.circle","rectangle.fill"][rawValue]
+         "1.circle","square.grid.3x3.fill","rectangle.fill"][rawValue]
     }
 }
 
@@ -17,6 +17,12 @@ struct Mark {
     var line: CGFloat
     var points: [CGPoint]
     var label = ""
+    var tile: NSImage?
+    var bounds: CGRect { box(points[0], points[points.count-1]).integral }
+    static func cover(_ rect: CGRect) -> Mark {
+        Mark(tool: .mask, color: .black, line: 1,
+             points: [rect.origin, CGPoint(x: rect.maxX, y: rect.maxY)])
+    }
 
     func draw() {
         guard let first = points.first, let last = points.last else { return }
@@ -45,6 +51,18 @@ struct Mark {
             }
             p.move(to: first)
             for point in points.dropFirst() { p.line(to: point) }
+        case .pixelate:
+            guard let tile else {
+                NSColor.black.setFill()
+                NSBezierPath(rect: bounds).fill()
+                return
+            }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.imageInterpolation = .none
+            tile.draw(in: bounds, from: .zero, operation: .copy, fraction: 1,
+                      respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
+            NSGraphicsContext.restoreGraphicsState()
+            return
         case .mask:
             NSColor.black.setFill()
             NSBezierPath(rect: rect.integral).fill()
@@ -80,6 +98,10 @@ final class Canvas: NSView {
     var marks = [Mark]()
     var undone = [Mark]()
     var draft: Mark?
+    var locked = false
+    var candidates = [CGRect]()
+    var skipped = Set<Int>()
+    var reviewing: Bool { !candidates.isEmpty }
     var changed: (() -> Void)?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -101,21 +123,50 @@ final class Canvas: NSView {
         preview.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.cgContext.scaleBy(x: zoom, y: zoom)
-        for mark in marks { mark.draw() }
+        paintMarks()
         draft?.draw()
+        for (i, r) in candidates.enumerated() {
+            if !skipped.contains(i) { Mark.cover(r).draw() }
+            (skipped.contains(i) ? NSColor.systemOrange : NSColor.systemMint).setStroke()
+            let outline = NSBezierPath(rect: r)
+            outline.lineWidth = 2/zoom
+            outline.stroke()
+        }
         NSGraphicsContext.restoreGraphicsState()
     }
+    func paintMarks() {
+        // Draw solid redactions last, even when a later mosaic overlaps one.
+        for mark in marks where mark.tool != .mask { mark.draw() }
+        for mark in marks where mark.tool == .mask { mark.draw() }
+    }
+    func acceptMasks() {
+        for (index, r) in candidates.enumerated() where !skipped.contains(index) {
+            commit(.cover(r))
+        }
+        candidates.removeAll()
+        skipped.removeAll()
+        update()
+    }
     func export() throws -> CGImage {
+        guard !locked, !reviewing else { throw CaptureError.bitmap }
         if marks.isEmpty { return image }
-        return try flattened(image) { _ in for mark in marks { mark.draw() } }
+        return try flattened(image) { _ in self.paintMarks() }
     }
     private func position(_ event: NSEvent) -> CGPoint {
         let p = convert(event.locationInWindow, from: nil)
         return CGPoint(x: p.x/zoom, y: p.y/zoom)
     }
     override func mouseDown(with event: NSEvent) {
+        guard !locked else { return }
         window?.makeFirstResponder(self)
         let pt = position(event)
+        if reviewing {
+            if let index = candidates.lastIndex(where: { $0.contains(pt) }) {
+                if !skipped.insert(index).inserted { skipped.remove(index) }
+                update()
+            }
+            return
+        }
         var m = Mark(tool: tool, color: ink, line: thickness*nativeScale, points: [pt])
         if tool == .text {
             let alert = NSAlert()
@@ -143,8 +194,14 @@ final class Canvas: NSView {
     }
     override func mouseUp(with event: NSEvent) {
         mouseDragged(with: event)
-        guard let m = draft else { return }
+        guard var m = draft else { return }
         draft = nil
+        if m.tool == .pixelate {
+            let r = m.bounds.intersection(CGRect(origin: .zero,size: preview.size))
+            guard !r.isEmpty else { needsDisplay = true; return }
+            m.points = [r.origin,CGPoint(x: r.maxX,y: r.maxY)]
+            m.tile = mosaic(image, rect: r, block: m.line*5)
+        }
         if m.points.first != m.points.last || m.points.count > 2 { commit(m) }
         needsDisplay = true
     }
@@ -152,6 +209,7 @@ final class Canvas: NSView {
         marks.append(m); undone.removeAll(); update()
     }
     func step(back: Bool) {
+        guard !locked, !reviewing else { return }
         if back, let m = marks.popLast() { undone.append(m) }
         if !back, let m = undone.popLast() { marks.append(m) }
         update()
