@@ -208,4 +208,5 @@ if CommandLine.arguments.contains("--self-test") {
 let app = App()
 application.setActivationPolicy(.accessory)
 application.delegate = app
+if CommandLine.arguments.contains("--measure-idle") { sampleIdleMemory() }
 application.run()
