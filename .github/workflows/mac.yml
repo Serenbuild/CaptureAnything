@@ -1,0 +1,30 @@
+name: macOS preview
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test scrolling and memory bounds
+        run: bash Scripts/test.sh
+      - name: Build, check OCR and package
+        if: hashFiles('Scripts/build.sh') != ''
+        run: bash Scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('dist/*.dmg') != ''
+        with:
+          name: CaptureAnything-macOS-arm64
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14
