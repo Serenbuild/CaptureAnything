@@ -18,14 +18,9 @@ jobs:
           persist-credentials: false
       - name: Test scrolling and memory bounds
         run: bash Scripts/test.sh
-      - name: Test local OCR and output
-        if: hashFiles('App/main.swift') == ''
-        run: bash Tests/vision.sh
       - name: Build, check OCR and package
-        if: hashFiles('App/main.swift') != ''
         run: bash Scripts/build.sh
       - uses: actions/upload-artifact@v4
-        if: hashFiles('dist/*.dmg') != ''
         with:
           name: CaptureAnything-macOS-arm64
           path: dist/*.dmg

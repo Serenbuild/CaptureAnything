@@ -1,0 +1,243 @@
+import AppKit
+import UniformTypeIdentifiers
+
+@discardableResult
+func copyLocal(_ data: Data, type: NSPasteboard.PasteboardType) -> Bool {
+    let board = NSPasteboard.general
+    board.prepareForNewContents(with: .currentHostOnly)
+    return board.setData(data, forType: type)
+}
+
+func copyText(_ text: String) -> Bool {
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    let board = NSPasteboard.general
+    board.prepareForNewContents(with: .currentHostOnly)
+    return board.setString(text, forType: .string)
+}
+
+func recognize(_ image: CGImage, done: @escaping (Result<String,Error>) -> Void) {
+    DispatchQueue.global(qos: .userInitiated).async {
+        let result = Result { try TextReader.read(image) }
+        DispatchQueue.main.async { done(result) }
+    }
+}
+
+func button(_ title: String, _ target: AnyObject, _ action: Selector) -> NSButton {
+    let b = NSButton(title: title, target: target, action: action)
+    b.bezelStyle = .rounded
+    b.sizeToFit()
+    return b
+}
+
+final class EditorWindow: NSWindow {
+    var shortcut: ((NSEvent) -> Bool)?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if attachedSheet == nil && shortcut?(event) == true { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+final class Editor: NSObject, NSWindowDelegate {
+    let window: EditorWindow
+    let canvas: Canvas
+    let scroll = NSScrollView()
+    let status = NSTextField(labelWithString: "")
+    let tools = NSSegmentedControl()
+    let colors = NSPopUpButton()
+    let widths = NSPopUpButton()
+    let palette: [NSColor] = [.systemRed,.systemOrange,.systemBlue,.systemGreen,.black,.white]
+    var back: NSButton!
+    var forward: NSButton!
+    var reader: NSButton!
+    var done: ((String?) -> Void)?
+    var notice: String?
+    var reading = false
+    var fit: CGFloat = 1
+
+    init(_ image: CGImage, scale: CGFloat, screen: NSScreen) {
+        let available = screen.visibleFrame.insetBy(dx: 24, dy: 24)
+        let w = min(available.width, max(780, CGFloat(image.width)/scale + 28))
+        let h = min(available.height-24, max(315, CGFloat(image.height)/scale + 118))
+        let rect = CGRect(x: available.midX-w/2, y: available.midY-h/2, width: w, height: h)
+        window = EditorWindow(contentRect: rect, styleMask: [.titled,.closable,.resizable,.miniaturizable],
+                              backing: .buffered, defer: false)
+        canvas = Canvas(image: image, scale: scale)
+        super.init()
+        window.title = "CaptureAnything    ·    \(image.width) × \(image.height)"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.minSize = CGSize(width: 710,height: 288)
+        window.shortcut = { [weak self] event in
+            guard let self, NSApp.modalWindow == nil else { return false }
+            if event.keyCode == 53 { self.window.close(); return true }
+            if event.keyCode == 36 { self.copyImage(); return true }
+            guard event.modifierFlags.contains(.command) else { return false }
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "z": self.canvas.step(back: !event.modifierFlags.contains(.shift))
+            case "s": self.save()
+            case "c": self.copyImage()
+            case "t": self.ocr()
+            case "w": self.window.close()
+            default: return false
+            }
+            return true
+        }
+        let root = window.contentView!
+        tools.segmentCount = Tool.allCases.count
+        tools.trackingMode = .selectOne
+        tools.segmentStyle = .rounded
+        tools.target = self; tools.action = #selector(setTool)
+        for t in Tool.allCases {
+            if let img = NSImage(systemSymbolName: t.symbol, accessibilityDescription: t.title) {
+                tools.setImage(img, forSegment: t.rawValue)
+            } else { tools.setLabel(t.title, forSegment: t.rawValue) }
+            tools.setToolTip(t.title, forSegment: t.rawValue)
+            tools.setWidth(36, forSegment: t.rawValue)
+        }
+        tools.selectedSegment = 0
+        colors.addItems(withTitles: ["红色","橙色","蓝色","绿色","黑色","白色"])
+        colors.target = self; colors.action = #selector(setTool)
+        widths.addItems(withTitles: ["细","中","粗"])
+        widths.selectItem(at: 1)
+        widths.target = self; widths.action = #selector(setTool)
+        back = button("撤销", self, #selector(undoOne))
+        forward = button("重做", self, #selector(redoOne))
+        let top = NSStackView(views: [tools, colors, widths, back, forward])
+        top.orientation = .horizontal
+        top.spacing = 8
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.backgroundColor = .underPageBackgroundColor
+        scroll.documentView = canvas
+        status.lineBreakMode = .byTruncatingTail
+        status.font = .systemFont(ofSize: 12)
+        status.textColor = .secondaryLabelColor
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        reader = button("识别文字", self, #selector(ocr))
+        reader.toolTip = "识别当前画面，检查后复制 ⌘T"
+        let saveButton = button("存为 PNG",self,#selector(save))
+        saveButton.toolTip = "⌘S"
+        let copy = button("复制图片",self,#selector(copyImage))
+        copy.keyEquivalent = "\r"
+        let bottom = NSStackView(views: [button("−",self,#selector(smaller)),button("适宽",self,#selector(reset)),
+            button("＋",self,#selector(bigger)), status, reader, saveButton, copy])
+        bottom.orientation = .horizontal
+        bottom.spacing = 8
+        status.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for v: NSView in [top,scroll,bottom] {
+            root.addSubview(v)
+            v.translatesAutoresizingMaskIntoConstraints = false
+        }
+        NSLayoutConstraint.activate([
+            top.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            top.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            scroll.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 10),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -9),
+            bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor,constant: -10),
+            bottom.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            bottom.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12)
+        ])
+        canvas.changed = { [weak self] in self?.refresh() }
+        root.layoutSubtreeIfNeeded()
+        fit = min(1/scale, (w-20)/CGFloat(image.width))
+        canvas.resize(fit)
+        canvas.scroll(.zero)
+        refresh()
+        window.makeFirstResponder(canvas)
+    }
+    func show() { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
+    func windowWillClose(_ notification: Notification) { done?(notice); done = nil }
+    func refresh() {
+        back.isEnabled = !canvas.marks.isEmpty
+        forward.isEnabled = !canvas.undone.isEmpty
+        status.stringValue = "\(Int((canvas.zoom*100).rounded()))%   ·   \(canvas.tool.title)   ·   \(canvas.marks.count) 处标注"
+    }
+    @objc func setTool() {
+        canvas.tool = Tool(rawValue: tools.selectedSegment) ?? .rectangle
+        canvas.ink = palette[colors.indexOfSelectedItem]
+        canvas.thickness = [CGFloat(2),3,5][widths.indexOfSelectedItem]
+        refresh()
+    }
+    @objc func undoOne() { canvas.step(back: true) }
+    @objc func redoOne() { canvas.step(back: false) }
+    @objc func bigger() { canvas.resize(min(4,canvas.zoom*1.25)); refresh() }
+    @objc func smaller() { canvas.resize(max(0.025,canvas.zoom/1.25)); refresh() }
+    @objc func reset() {
+        fit = min(3, max(1,scroll.contentSize.width-2)/CGFloat(canvas.image.width))
+        canvas.resize(fit); refresh()
+    }
+    @objc func copyImage() {
+        do {
+            let bytes = try png(canvas.export())
+            guard copyLocal(bytes, type: .png) else { status.stringValue = "无法写入剪贴板"; return }
+            notice = "图片已复制"
+            window.close()
+        } catch { status.stringValue = error.localizedDescription }
+    }
+    @objc func save() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        panel.nameFieldStringValue = "Capture-\(formatter.string(from: Date())).png"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            do {
+                try png(self.canvas.export()).write(to: url, options: .atomic)
+                self.status.stringValue = "已保存 PNG"
+            } catch { NSAlert(error: error).beginSheetModal(for: self.window) }
+        }
+    }
+    @objc func ocr() {
+        guard !reading, window.attachedSheet == nil else { return }
+        do {
+            let frame = try canvas.export()
+            reading = true
+            reader.isEnabled = false
+            status.stringValue = "正在本机识别…"
+            canvas.isHidden = true
+            recognize(frame) { [weak self] result in
+                guard let self else { return }
+                self.canvas.isHidden = false
+                self.reading = false
+                self.reader.isEnabled = true
+                self.refresh()
+                switch result {
+                case .success(let text): self.review(text)
+                case .failure(let error): self.status.stringValue = error.localizedDescription
+                }
+            }
+        } catch { status.stringValue = error.localizedDescription }
+    }
+    func review(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = "识别结果"
+        alert.informativeText = "可直接修改。选中部分文字后按 ⌘C 仅复制选区。"
+        let area = NSScrollView(frame: NSRect(x: 0,y: 0,width: 445,height: 232))
+        area.hasVerticalScroller = true
+        area.borderType = .bezelBorder
+        let field = NSTextView(frame: NSRect(origin: .zero, size: area.contentSize))
+        field.isRichText = false
+        field.isAutomaticQuoteSubstitutionEnabled = false
+        field.isAutomaticDashSubstitutionEnabled = false
+        field.font = .systemFont(ofSize: 15)
+        field.textContainerInset = NSSize(width: 8,height: 8)
+        field.autoresizingMask = [.width]
+        field.isVerticallyResizable = true
+        field.textContainer?.widthTracksTextView = true
+        field.string = text
+        area.documentView = field
+        alert.accessoryView = area
+        alert.addButton(withTitle: "复制全部")
+        alert.addButton(withTitle: "返回")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn {
+                self?.status.stringValue = copyText(field.string) ? "文字已复制" : "未复制文字"
+            }
+        }
+    }
+}
