@@ -20,6 +20,8 @@ jobs:
         run: bash Scripts/test.sh
       - name: Build, check OCR and package
         run: bash Scripts/build.sh
+      - name: Launch a clean menu bar process and sample idle RSS
+        run: bash Scripts/smoke.sh
       - uses: actions/upload-artifact@v4
         with:
           name: CaptureAnything-macOS-arm64

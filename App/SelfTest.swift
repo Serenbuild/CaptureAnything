@@ -8,6 +8,7 @@ private func requireTest(_ condition: Bool, _ message: String) {
 }
 
 func selfTest() throws {
+    try checkDocumentStitch()
     let w = 1200, h = 2560
     guard let ctx = bitmap(w,h) else { throw CaptureError.bitmap }
     ctx.setFillColor(CGColor(gray: 1, alpha: 1))
@@ -70,4 +71,36 @@ func selfTest() throws {
     let combined = try other.export()
     requireTest(red(combined) < 5, "mosaic cannot uncover redaction")
     print("PASS: PNG, tiled OCR, privacy rules, review, undo, mask geometry and mosaic layering")
+}
+
+func checkDocumentStitch() throws {
+    let w = 900, h = 620
+    let offsets = [0,37,103,275,516,531,810,1054,1350]
+    let total = h + offsets.last!
+    guard let c = bitmap(w,total) else { throw CaptureError.bitmap }
+    c.setFillColor(CGColor(gray: 1,alpha: 1))
+    c.fill(CGRect(x: 0,y: 0,width: w,height: total))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+    for index in 0..<(total/37) {
+        let x = 30 + (index*71)%150
+        let label = "第 \(index) 行  ·  Document section \(index*7919)  ·  本地拼接测试"
+        (label as NSString).draw(at: NSPoint(x: x,y: index*37),
+                                withAttributes: [.font: NSFont.systemFont(ofSize: 18),.foregroundColor:NSColor.black])
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    let source = c.makeImage()!
+    func frame(_ top: Int) -> CGImage {
+        source.cropping(to: CGRect(x: 0,y: top,width: w,height: h))!
+    }
+    let join = try Joiner(frame(0))
+    for top in offsets.dropFirst() {
+        let added = join.push(frame(top))
+        requireTest(added > 0 && join.rows == h+top, "document at \(top), got \(added)")
+    }
+    let combined = try join.finish()
+    let actual = combined.dataProvider!.data!
+    let expected = source.dataProvider!.data!
+    requireTest(CFEqual(actual,expected),"pixel equality on rendered document")
+    print("PASS: rendered document, nine frames match the source pixel for pixel")
 }

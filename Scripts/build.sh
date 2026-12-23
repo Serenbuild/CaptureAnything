@@ -12,6 +12,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
 xcrun clang -target arm64-apple-macos14.0 -std=c11 -Os -Wall -Wextra -Werror -c Core/Stitch.c -o build/Stitch.o
 xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -Osize -whole-module-optimization \
   -import-objc-header Core/Stitch.h App/*.swift build/Stitch.o -o "$BIN"
+mkdir -p build/AppIcon.iconset
+xcrun swift Scripts/Icon.swift
+iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 cp App/Info.plist "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign - --identifier com.serenbuild.CaptureAnything "$APP"

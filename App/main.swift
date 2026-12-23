@@ -203,7 +203,7 @@ final class App: NSObject, NSApplicationDelegate {
 
 let application = NSApplication.shared
 if CommandLine.arguments.contains("--self-test") {
-    do { try selfTest(); exit(0) } catch { print(error); exit(1) }
+    do { try selfTest(); try checkEditor(); exit(0) } catch { print(error); exit(1) }
 }
 let app = App()
 application.setActivationPolicy(.accessory)
