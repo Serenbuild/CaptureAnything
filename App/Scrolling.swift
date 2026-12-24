@@ -9,7 +9,8 @@ final class Scrolling: NSObject {
     let guide: NSPanel
     let caption = NSTextField(labelWithString: "")
     let queue = DispatchQueue(label: "com.serenbuild.CaptureAnything.scroll", qos: .userInitiated)
-    var done: ((Result<CGImage,Error>?) -> Void)?
+    var done: ((Result<CGImage,Error>?, Bool) -> Void)?
+    private var wantsEditor = false
     var stopping = false
     var busy = false
     var closed = false
@@ -26,9 +27,9 @@ final class Scrolling: NSObject {
         let frame = screen.frame
         let rect = CGRect(x: frame.minX+area.minX, y: frame.maxY-area.maxY, width: area.width, height: area.height)
         let safe = screen.visibleFrame
-        let x = min(max(rect.midX - 222,safe.minX+5), safe.maxX-449)
+        let x = min(max(rect.midX - 255,safe.minX+5), safe.maxX-515)
         let y = rect.minY > safe.minY+66 ? rect.minY-58 : min(safe.maxY-55,rect.maxY+8)
-        hud = NSPanel(contentRect: NSRect(x: x, y: y, width: 444, height: 46),
+        hud = NSPanel(contentRect: NSRect(x: x, y: y, width: 510, height: 46),
                       styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
         guide = NSPanel(contentRect: rect.insetBy(dx: -2,dy: -2), styleMask: [.borderless,.nonactivatingPanel],
                         backing: .buffered, defer: false)
@@ -56,9 +57,12 @@ final class Scrolling: NSObject {
         caption.stringValue = "在框内缓慢向下滚动  ·  \(image.height) px"
         bar.addSubview(caption)
         let stop = button("完成",self,#selector(finish))
-        stop.frame = NSRect(x: 357,y: 7,width: 78,height: 32)
+        stop.frame = NSRect(x: 423,y: 7,width: 78,height: 32)
         let cancel = button("取消",self,#selector(discard))
-        cancel.frame = NSRect(x: 282,y: 7,width: 76,height: 32)
+        cancel.frame = NSRect(x: 282,y: 7,width: 66,height: 32)
+        let edit = button("编辑",self,#selector(finishAndEdit))
+        edit.frame = NSRect(x: 350,y: 7,width: 70,height: 32)
+        bar.addSubview(edit)
         bar.addSubview(stop); bar.addSubview(cancel)
     }
     func start() {
@@ -103,7 +107,8 @@ final class Scrolling: NSObject {
             failures = 0
             lastGood = Date()
             caption.textColor = .white
-            caption.stringValue = "已拼接 \(rows) px   ·   ⌥⌘L 完成"
+            let key = Hotkeys.label(for: "scroll")
+            caption.stringValue = "已拼接 \(rows) px" + (key.isEmpty ? "" : "   ·   \(key) 完成")
         case 0:
             if failures > 0 {
                 failures = 0
@@ -131,13 +136,14 @@ final class Scrolling: NSObject {
         if !accepting { deliver() }
         else if !busy { sample() }
     }
+    @objc func finishAndEdit() { wantsEditor = true; finish() }
     @objc func discard() { close(nil) }
     private func deliver() { close(Result { try stitcher.finish() }) }
     private func close(_ output: Result<CGImage,Error>?) {
         guard !closed else { return }
         closed = true
         guide.orderOut(nil); hud.orderOut(nil)
-        done?(output)
+        done?(output, wantsEditor)
         done = nil
     }
 }

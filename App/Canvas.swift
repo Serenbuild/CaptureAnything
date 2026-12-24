@@ -6,9 +6,23 @@ enum Tool: Int, CaseIterable {
         ["矩形", "椭圆", "箭头", "画笔", "高亮", "文字", "序号", "马赛克", "实色遮挡"][rawValue]
     }
     var symbol: String {
-        ["rectangle","circle","arrow.up.right","pencil.tip","highlighter","textformat",
+        ["rectangle","circle","arrow.up.right","pencil.tip","highlighter","t.square",
          "1.circle","square.grid.3x3.fill","rectangle.fill"][rawValue]
     }
+}
+
+let palette: [NSColor] = [.systemRed, .systemOrange, .systemGreen, .systemBlue, .black, .white]
+let paletteNames = ["红色", "橙色", "绿色", "蓝色", "黑色", "白色"]
+
+func box(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+    CGRect(x: min(a.x,b.x), y: min(a.y,b.y), width: abs(a.x-b.x), height: abs(a.y-b.y))
+}
+
+private func distance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+    let dx = b.x - a.x, dy = b.y - a.y
+    let length = dx*dx + dy*dy
+    let t = length == 0 ? 0 : max(0, min(1, ((p.x-a.x)*dx + (p.y-a.y)*dy) / length))
+    return hypot(p.x - a.x - t*dx, p.y - a.y - t*dy)
 }
 
 struct Mark {
@@ -24,6 +38,43 @@ struct Mark {
              points: [rect.origin, CGPoint(x: rect.maxX, y: rect.maxY)])
     }
 
+    private var textAttributes: [NSAttributedString.Key: Any] {
+        [.foregroundColor: tool == .number ? (color == .white ? NSColor.black : NSColor.white) : color,
+         .font: NSFont.systemFont(ofSize: line * (tool == .number ? 4.5 : 6), weight: .semibold)]
+    }
+
+    private var badgeRadius: CGFloat {
+        max(line*4.2, (label as NSString).size(withAttributes: textAttributes).width*0.65)
+    }
+
+    /// 是否点在这个标注上。空心图形只认边框，方便在框里面继续画。
+    func hit(_ p: CGPoint, slop: CGFloat) -> Bool {
+        let t = max(line, slop)
+        guard let first = points.first, let last = points.last else { return false }
+        let rect = box(first, last)
+        switch tool {
+        case .rectangle:
+            return rect.insetBy(dx: -t, dy: -t).contains(p) && !rect.insetBy(dx: t, dy: t).contains(p)
+        case .oval:
+            guard rect.width > 1, rect.height > 1 else { return false }
+            let r = hypot((p.x - rect.midX) / (rect.width/2), (p.y - rect.midY) / (rect.height/2))
+            return abs(r - 1) * min(rect.width, rect.height) / 2 <= t
+        case .arrow: return distance(p, first, last) <= t
+        case .pen, .highlight:
+            let reach = tool == .highlight ? max(t, line*3) : t
+            return zip(points, points.dropFirst()).contains { distance(p, $0, $1) <= reach }
+        case .pixelate, .mask: return rect.contains(p)
+        case .text:
+            let size = (label as NSString).size(withAttributes: textAttributes)
+            return CGRect(origin: first, size: size).insetBy(dx: -t/2, dy: -t/2).contains(p)
+        case .number: return hypot(p.x - first.x, p.y - first.y) <= badgeRadius + t/2
+        }
+    }
+
+    mutating func move(_ dx: CGFloat, _ dy: CGFloat) {
+        points = points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+    }
+
     func draw() {
         guard let first = points.first, let last = points.last else { return }
         let rect = box(first, last)
@@ -37,13 +88,22 @@ struct Mark {
         case .rectangle: p.append(NSBezierPath(rect: rect))
         case .oval: p.append(NSBezierPath(ovalIn: rect))
         case .arrow:
-            let angle = atan2(last.y-first.y, last.x-first.x)
-            let length = min(hypot(last.y-first.y, last.x-first.x)*0.45, line*5)
-            p.move(to: first); p.line(to: last)
-            for delta: CGFloat in [-0.5,0.5] {
-                p.move(to: last)
-                p.line(to: CGPoint(x: last.x - length*cos(angle+delta), y: last.y - length*sin(angle+delta)))
-            }
+            // 实心楔形箭头，细尾宽头。
+            let length = hypot(last.y-first.y, last.x-first.x)
+            guard length > 0 else { return }
+            let ux = (last.x-first.x)/length, uy = (last.y-first.y)/length
+            let head = min(length*0.5, line*6)
+            let wing = head*0.52, neck = head*0.2
+            let base = CGPoint(x: last.x - ux*head, y: last.y - uy*head)
+            p.move(to: first)
+            p.line(to: CGPoint(x: base.x - uy*neck, y: base.y + ux*neck))
+            p.line(to: CGPoint(x: base.x - uy*wing, y: base.y + ux*wing))
+            p.line(to: last)
+            p.line(to: CGPoint(x: base.x + uy*wing, y: base.y - ux*wing))
+            p.line(to: CGPoint(x: base.x + uy*neck, y: base.y - ux*neck))
+            p.close()
+            p.fill()
+            return
         case .pen, .highlight:
             if tool == .highlight {
                 NSColor.systemYellow.withAlphaComponent(0.42).setStroke()
@@ -68,44 +128,52 @@ struct Mark {
             NSBezierPath(rect: rect.integral).fill()
             return
         case .number, .text:
-            let badge = tool == .number
-            let attrs: [NSAttributedString.Key: Any] = [
-                .foregroundColor: badge ? NSColor.white : color,
-                .font: NSFont.systemFont(ofSize: line * (badge ? 4.5 : 6), weight: .semibold)
-            ]
-            let size = (label as NSString).size(withAttributes: attrs)
+            let size = (label as NSString).size(withAttributes: textAttributes)
             var at = first
-            if badge {
-                let r = max(line*4.2, size.width*0.65)
+            if tool == .number {
+                let r = badgeRadius
                 NSBezierPath(ovalIn: CGRect(x: first.x-r, y: first.y-r, width: 2*r, height: 2*r)).fill()
                 at = CGPoint(x: first.x - size.width/2, y: first.y - size.height/2)
             }
-            (label as NSString).draw(at: at, withAttributes: attrs)
+            (label as NSString).draw(at: at, withAttributes: textAttributes)
             return
         }
         p.stroke()
     }
 }
 
-final class Canvas: NSView {
-    let image: CGImage
-    let preview: NSImage
+final class Canvas: NSView, NSTextFieldDelegate {
+    private(set) var image: CGImage
+    private var preview: NSImage
     let nativeScale: CGFloat
     var zoom: CGFloat = 1
-    var tool: Tool = .rectangle
+    var tool: Tool? = .rectangle { didSet { finishText() } }
     var ink: NSColor = .systemRed
     var thickness: CGFloat = 3
     var marks = [Mark]()
-    var undone = [Mark]()
+    private var past = [[Mark]]()
+    private var future = [[Mark]]()
     var draft: Mark?
     var locked = false
     var candidates = [CGRect]()
     var skipped = Set<Int>()
     var reviewing: Bool { !candidates.isEmpty }
+    var canUndo: Bool { !past.isEmpty }
+    var canRedo: Bool { !future.isEmpty }
     var changed: (() -> Void)?
+    private(set) var selected: Int?
+    private var grab: (point: CGPoint, before: [Mark], moved: Bool)?
+    private var field: NSTextField?
+    private var fieldAt = CGPoint.zero
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // 没选工具时让事件穿透给外层（用来移动选区、双击复制）。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        tool == nil && !reviewing ? nil : super.hitTest(point)
+    }
+
     init(image: CGImage, scale: CGFloat) {
         self.image = image
         nativeScale = scale
@@ -114,7 +182,35 @@ final class Canvas: NSView {
         super.init(frame: CGRect(origin: .zero, size: size))
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// 选区移动或缩放后换底图，已有标注保持在屏幕原位。shift 为像素偏移。
+    func rebase(_ image: CGImage, shift: CGPoint) {
+        finishText()
+        self.image = image
+        preview = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
+        func shifted(_ list: [Mark]) -> [Mark] {
+            list.map { mark in
+                var m = mark
+                m.move(shift.x, shift.y)
+                if m.tool == .pixelate { retile(&m) }
+                return m
+            }
+        }
+        marks = shifted(marks)
+        past = past.map(shifted)
+        future = future.map(shifted)
+        candidates.removeAll(); skipped.removeAll()
+        resize(zoom)
+    }
+
+    private func retile(_ m: inout Mark) {
+        let r = m.bounds.intersection(CGRect(origin: .zero, size: preview.size))
+        m.tile = r.isEmpty ? nil : mosaic(image, rect: r, block: m.line*5)
+        if !r.isEmpty { m.points = [r.origin, CGPoint(x: r.maxX, y: r.maxY)] }
+    }
+
     func resize(_ factor: CGFloat) {
+        finishText()
         zoom = factor
         setFrameSize(CGSize(width: CGFloat(image.width)*zoom, height: CGFloat(image.height)*zoom))
         needsDisplay = true
@@ -125,6 +221,16 @@ final class Canvas: NSView {
         NSGraphicsContext.current?.cgContext.scaleBy(x: zoom, y: zoom)
         paintMarks()
         draft?.draw()
+        if let selected, marks.indices.contains(selected), tool != nil {
+            let m = marks[selected]
+            var r = m.points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            if m.tool == .text || m.tool == .number { r = r.insetBy(dx: -m.line*5, dy: -m.line*5) }
+            let dash = NSBezierPath(rect: r.insetBy(dx: -m.line, dy: -m.line))
+            dash.lineWidth = 1/zoom
+            dash.setLineDash([4/zoom, 3/zoom], count: 2, phase: 0)
+            NSColor.systemMint.setStroke()
+            dash.stroke()
+        }
         for (i, r) in candidates.enumerated() {
             if !skipped.contains(i) { Mark.cover(r).draw() }
             (skipped.contains(i) ? NSColor.systemOrange : NSColor.systemMint).setStroke()
@@ -148,6 +254,7 @@ final class Canvas: NSView {
         update()
     }
     func export() throws -> CGImage {
+        finishText()
         guard !locked, !reviewing else { throw CaptureError.bitmap }
         if marks.isEmpty { return image }
         return try flattened(image) { _ in self.paintMarks() }
@@ -156,9 +263,61 @@ final class Canvas: NSView {
         let p = convert(event.locationInWindow, from: nil)
         return CGPoint(x: p.x/zoom, y: p.y/zoom)
     }
+
+    // MARK: 文字直接在画面上输入
+
+    private func beginText(at point: CGPoint, _ text: String = "") {
+        let size = thickness * nativeScale * 6 * zoom
+        let input = NSTextField(frame: NSRect(x: point.x*zoom - 2, y: point.y*zoom,
+                                              width: max(120, bounds.width - point.x*zoom), height: size*1.35))
+        input.isBordered = false
+        input.drawsBackground = false
+        input.focusRingType = .none
+        input.font = .systemFont(ofSize: size, weight: .semibold)
+        input.textColor = ink
+        input.placeholderString = "输入文字，回车确认"
+        input.stringValue = text
+        input.delegate = self
+        addSubview(input)
+        field = input
+        fieldAt = point
+        window?.makeFirstResponder(input)
+    }
+
+    /// 覆盖层里键盘交给外层处理；编辑器窗口里由画布自己接 Delete。
+    private func focus() {
+        window?.makeFirstResponder(superview is NSClipView ? self : superview)
+    }
+    override func keyDown(with event: NSEvent) {
+        if (event.keyCode == 51 || event.keyCode == 117) && deleteSelected() { return }
+        super.keyDown(with: event)
+    }
+
+    func finishText() {
+        guard let input = field else { return }
+        field = nil
+        let text = input.stringValue
+        input.removeFromSuperview()
+        focus()
+        if !text.isEmpty {
+            commit(Mark(tool: .text, color: ink, line: thickness*nativeScale, points: [fieldAt], label: text))
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.insertNewline(_:)) { finishText(); return true }
+        if selector == #selector(NSResponder.cancelOperation(_:)) {
+            field?.stringValue = ""
+            finishText()
+            return true
+        }
+        return false
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard !locked else { return }
-        window?.makeFirstResponder(self)
+        if field != nil { finishText(); return }
+        focus()
         let pt = position(event)
         if reviewing {
             if let index = candidates.lastIndex(where: { $0.contains(pt) }) {
@@ -167,51 +326,103 @@ final class Canvas: NSView {
             }
             return
         }
+        guard let tool else { return }
+        // 点在已有标注上就是拖动它，双击文字重新编辑。
+        let slop = 6/zoom
+        if let index = marks.lastIndex(where: { $0.hit(pt, slop: slop) }) {
+            if event.clickCount == 2, marks[index].tool == .text {
+                let old = marks[index]
+                past.append(marks); future.removeAll()
+                marks.remove(at: index)
+                selected = nil
+                ink = old.color
+                update()
+                beginText(at: old.points[0], old.label)
+                return
+            }
+            selected = index
+            grab = (pt, marks, false)
+            needsDisplay = true
+            return
+        }
+        selected = nil
         var m = Mark(tool: tool, color: ink, line: thickness*nativeScale, points: [pt])
         if tool == .text {
-            let alert = NSAlert()
-            alert.messageText = "添加文字"
-            let field = NSTextField(frame: NSRect(x: 0,y: 0,width: 320,height: 26))
-            field.placeholderString = "输入标注内容"
-            alert.accessoryView = field
-            alert.addButton(withTitle: "添加")
-            alert.addButton(withTitle: "取消")
-            alert.window.initialFirstResponder = field
-            guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return }
-            m.label = field.stringValue
-            commit(m)
+            beginText(at: pt)
         } else if tool == .number {
             m.label = String(1 + marks.filter { $0.tool == .number }.count)
             commit(m)
+            selected = marks.count - 1
         } else { draft = m }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard draft != nil else { return }
         let pt = position(event)
+        if var held = grab, let selected, marks.indices.contains(selected) {
+            let dx = pt.x - held.point.x, dy = pt.y - held.point.y
+            guard dx != 0 || dy != 0 else { return }
+            marks[selected].move(dx, dy)
+            if marks[selected].tool == .pixelate { retile(&marks[selected]) }
+            held.point = pt
+            held.moved = true
+            grab = held
+            needsDisplay = true
+            return
+        }
+        guard let tool, draft != nil else { return }
         if tool == .pen || tool == .highlight { draft?.points.append(pt) }
-        else if let first = draft?.points.first { draft?.points = [first, pt] }
+        else if let first = draft?.points.first {
+            var end = pt
+            if event.modifierFlags.contains(.shift) { end = constrained(first, pt, tool) }
+            draft?.points = [first, end]
+        }
         needsDisplay = true
     }
+    /// 按住 Shift：正方形、正圆、45° 整数倍的箭头。
+    private func constrained(_ a: CGPoint, _ b: CGPoint, _ tool: Tool) -> CGPoint {
+        let dx = b.x-a.x, dy = b.y-a.y
+        if tool == .arrow {
+            let angle = (atan2(dy, dx) / (.pi/4)).rounded() * (.pi/4)
+            let length = hypot(dx, dy)
+            return CGPoint(x: a.x + cos(angle)*length, y: a.y + sin(angle)*length)
+        }
+        let side = max(abs(dx), abs(dy))
+        return CGPoint(x: a.x + (dx < 0 ? -side : side), y: a.y + (dy < 0 ? -side : side))
+    }
     override func mouseUp(with event: NSEvent) {
+        if let held = grab {
+            grab = nil
+            if held.moved { past.append(held.before); future.removeAll(); update() }
+            return
+        }
         mouseDragged(with: event)
         guard var m = draft else { return }
         draft = nil
         if m.tool == .pixelate {
             let r = m.bounds.intersection(CGRect(origin: .zero,size: preview.size))
             guard !r.isEmpty else { needsDisplay = true; return }
-            m.points = [r.origin,CGPoint(x: r.maxX,y: r.maxY)]
-            m.tile = mosaic(image, rect: r, block: m.line*5)
+            retile(&m)
         }
         if m.points.first != m.points.last || m.points.count > 2 { commit(m) }
         needsDisplay = true
     }
     func commit(_ m: Mark) {
-        marks.append(m); undone.removeAll(); update()
+        past.append(marks); future.removeAll(); marks.append(m); update()
+    }
+    @discardableResult
+    func deleteSelected() -> Bool {
+        guard let index = selected, marks.indices.contains(index) else { return false }
+        past.append(marks); future.removeAll()
+        marks.remove(at: index)
+        selected = nil
+        update()
+        return true
     }
     func step(back: Bool) {
+        finishText()
         guard !locked, !reviewing else { return }
-        if back, let m = marks.popLast() { undone.append(m) }
-        if !back, let m = undone.popLast() { marks.append(m) }
+        selected = nil
+        if back, let previous = past.popLast() { future.append(marks); marks = previous }
+        if !back, let next = future.popLast() { past.append(marks); marks = next }
         update()
     }
     func update() { needsDisplay = true; changed?() }

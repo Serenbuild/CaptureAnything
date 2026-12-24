@@ -20,7 +20,7 @@ jobs:
         run: bash Scripts/test.sh
       - name: Build, check OCR and package
         run: bash Scripts/build.sh
-      - name: Launch a clean menu bar process and sample idle memory
+      - name: Check the resident menu bar agent stays under 14 MB
         run: bash Scripts/smoke.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -59,7 +59,7 @@ func selfTest() throws {
     let cleaned = try TextReader.read(covered)
     requireTest(!cleaned.contains("@") && cleaned.contains("47582"), "flattened OCR output")
     canvas.step(back: true)
-    requireTest(canvas.marks.count == regions.count-1, "undo candidate")
+    requireTest(canvas.marks.count == regions.count-1 && canvas.canRedo, "undo candidate")
     canvas.step(back: false)
     let r = CGRect(x: 0,y: 0,width: 150,height: 150)
     var tile = Mark(tool: .pixelate,color: .black,line: 4,points: [.zero,CGPoint(x: 150,y: 150)])

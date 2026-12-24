@@ -1,0 +1,127 @@
+import AppKit
+
+/// 关于窗口：简介、版本号、检查与安装更新。
+final class About: NSObject, NSWindowDelegate {
+    let window: NSWindow
+    let version = NSTextField(labelWithString: "")
+    private let status = NSTextField(wrappingLabelWithString: "")
+    private let action = NSButton()
+    private let automatic = NSButton()
+    private var release: Release?
+    private(set) var busy = false
+    var closed: (() -> Void)?
+    /// 安装完成后由外层退出并重开。
+    var installed: ((URL) -> Void)?
+
+    override init() {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
+                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        super.init()
+        window.title = "关于 CaptureAnything"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        let root = window.contentView!
+
+        let icon = NSImageView(frame: NSRect(x: 172, y: 306, width: 76, height: 76))
+        icon.image = NSImage(named: "AppIcon") ?? NSApp.applicationIconImage
+        let name = NSTextField(labelWithString: "CaptureAnything")
+        name.font = .systemFont(ofSize: 20, weight: .semibold)
+        name.alignment = .center
+        name.frame = NSRect(x: 20, y: 274, width: 380, height: 26)
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+        version.stringValue = "版本 \(Updater.current)（构建 \(build)）"
+        version.textColor = .secondaryLabelColor
+        version.alignment = .center
+        version.isSelectable = true
+        version.frame = NSRect(x: 20, y: 250, width: 380, height: 18)
+        let intro = NSTextField(wrappingLabelWithString:
+            "Mac 上的截图、取字、长图和录屏工具。识别、标注和保存都在本机完成，" +
+            "没有账号和埋点。只有检查与下载更新时访问 GitHub。")
+        intro.alignment = .center
+        intro.frame = NSRect(x: 32, y: 180, width: 356, height: 56)
+
+        automatic.setButtonType(.switch)
+        automatic.title = "自动检查更新（每天一次）"
+        automatic.state = Updater.automatic ? .on : .off
+        automatic.target = self
+        automatic.action = #selector(toggle)
+        automatic.sizeToFit()
+        automatic.setFrameOrigin(NSPoint(x: 210 - automatic.frame.width/2, y: 140))
+
+        status.font = .systemFont(ofSize: 12)
+        status.textColor = .secondaryLabelColor
+        status.alignment = .center
+        status.frame = NSRect(x: 32, y: 80, width: 356, height: 48)
+
+        action.bezelStyle = .rounded
+        action.title = "检查更新"
+        action.target = self
+        action.action = #selector(press)
+        action.frame = NSRect(x: 140, y: 42, width: 140, height: 32)
+        let home = NSButton(title: "项目主页", target: self, action: #selector(openHome))
+        home.isBordered = false
+        home.contentTintColor = .linkColor
+        home.frame = NSRect(x: 160, y: 12, width: 100, height: 20)
+
+        for v: NSView in [icon, name, version, intro, automatic, status, action, home] { root.addSubview(v) }
+    }
+
+    func show() {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ notification: Notification) { closed?() }
+
+    @objc private func toggle() { Updater.automatic = automatic.state == .on }
+    @objc private func openHome() {
+        if let url = URL(string: "https://github.com/Serenbuild/CaptureAnything") { NSWorkspace.shared.open(url) }
+    }
+
+    @objc private func press() {
+        if let release { install(release) } else { check() }
+    }
+
+    func check() {
+        guard !busy else { return }
+        busy = true
+        action.isEnabled = false
+        status.stringValue = "正在检查…"
+        Task { @MainActor in
+            defer { self.busy = false; self.action.isEnabled = true }
+            do {
+                if let release = try await Updater.check() {
+                    self.release = release
+                    self.action.title = "下载并安装 \(release.version)"
+                    self.action.frame = NSRect(x: 110, y: 42, width: 200, height: 32)
+                    self.status.stringValue = "发现新版本。安装后应用会自动重开，系统可能要求重新授权屏幕录制。"
+                } else { self.status.stringValue = "已经是最新版本。" }
+            } catch { self.status.stringValue = error.localizedDescription }
+        }
+    }
+
+    private func install(_ release: Release) {
+        guard !busy else { return }
+        let target = Bundle.main.bundleURL
+        guard Updater.replaceable(target), release.sha256 != nil else {
+            NSWorkspace.shared.open(release.page)   // 无法自动安装时交给浏览器
+            return
+        }
+        busy = true
+        action.isEnabled = false
+        status.stringValue = "正在下载…"
+        Task { @MainActor in
+            do {
+                let dmg = try await Updater.download(release)
+                defer { try? FileManager.default.removeItem(at: dmg) }
+                self.status.stringValue = "正在安装…"
+                try await Task.detached { try Updater.install(dmg, over: target, version: release.version) }.value
+                self.installed?(target)
+            } catch {
+                self.status.stringValue = error.localizedDescription
+                self.busy = false
+                self.action.isEnabled = true
+            }
+        }
+    }
+}

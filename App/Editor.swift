@@ -1,16 +1,19 @@
 import AppKit
 import UniformTypeIdentifiers
 
+/// 自检时换成临时剪贴板。
+var clipboard = NSPasteboard.general
+
 @discardableResult
 func copyLocal(_ data: Data, type: NSPasteboard.PasteboardType) -> Bool {
-    let board = NSPasteboard.general
+    let board = clipboard
     board.prepareForNewContents(with: .currentHostOnly)
     return board.setData(data, forType: type)
 }
 
 func copyText(_ text: String) -> Bool {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-    let board = NSPasteboard.general
+    let board = clipboard
     board.prepareForNewContents(with: .currentHostOnly)
     return board.setString(text, forType: .string)
 }
@@ -45,7 +48,6 @@ final class Editor: NSObject, NSWindowDelegate {
     let tools = NSSegmentedControl()
     let colors = NSPopUpButton()
     let widths = NSPopUpButton()
-    let palette: [NSColor] = [.systemRed,.systemOrange,.systemBlue,.systemGreen,.black,.white]
     var back: NSButton!
     var forward: NSButton!
     var reader: NSButton!
@@ -53,6 +55,8 @@ final class Editor: NSObject, NSWindowDelegate {
     var copyButton: NSButton!
     var saveButton: NSButton!
     var done: ((String?) -> Void)?
+    var output: ((Data) -> Void)?
+    var pin: ((CGImage) -> Void)?
     var notice: String?
     var reading = false
     var fit: CGFloat = 1
@@ -72,6 +76,8 @@ final class Editor: NSObject, NSWindowDelegate {
         window.minSize = CGSize(width: 710,height: 288)
         window.shortcut = { [weak self] event in
             guard let self, NSApp.modalWindow == nil else { return false }
+            // 正在输入标注文字时，回车和 Esc 交给输入框。
+            if self.window.firstResponder is NSTextView { return false }
             if event.keyCode == 53 { self.window.close(); return true }
             if event.keyCode == 36 { self.copyImage(); return true }
             guard event.modifierFlags.contains(.command) else { return false }
@@ -98,7 +104,7 @@ final class Editor: NSObject, NSWindowDelegate {
             tools.setWidth(33, forSegment: t.rawValue)
         }
         tools.selectedSegment = 0
-        colors.addItems(withTitles: ["红色","橙色","蓝色","绿色","黑色","白色"])
+        colors.addItems(withTitles: paletteNames)
         colors.target = self; colors.action = #selector(setTool)
         widths.addItems(withTitles: ["细","中","粗"])
         widths.selectItem(at: 1)
@@ -126,7 +132,7 @@ final class Editor: NSObject, NSWindowDelegate {
         copyButton = button("复制图片",self,#selector(copyImage))
         copyButton.keyEquivalent = "\r"
         let bottom = NSStackView(views: [button("−",self,#selector(smaller)),button("适宽",self,#selector(reset)),
-            button("＋",self,#selector(bigger)), status, reader!, saveButton!, copyButton!])
+            button("＋",self,#selector(bigger)), status, reader!, button("钉在屏幕上",self,#selector(pinImage)), saveButton!, copyButton!])
         bottom.orientation = .horizontal
         bottom.spacing = 8
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -165,14 +171,14 @@ final class Editor: NSObject, NSWindowDelegate {
         widths.isEnabled = available
         redact.isEnabled = !reading
         redact.title = canvas.reviewing ? "确认打码" : "自动打码"
-        back.isEnabled = available && !canvas.marks.isEmpty
-        forward.isEnabled = available && !canvas.undone.isEmpty
+        back.isEnabled = available && canvas.canUndo
+        forward.isEnabled = available && canvas.canRedo
         if canvas.reviewing {
             status.stringValue = "将遮挡 \(canvas.candidates.count-canvas.skipped.count)/\(canvas.candidates.count) 处，点击框可切换"
             return
         }
         if reading { status.stringValue = "正在本机识别…"; return }
-        status.stringValue = "\(Int((canvas.zoom*100).rounded()))%   ·   \(canvas.tool.title)   ·   \(canvas.marks.count) 处标注"
+        status.stringValue = "\(Int((canvas.zoom*100).rounded()))%   ·   \(canvas.tool?.title ?? "")   ·   \(canvas.marks.count) 处标注"
     }
     @objc func setTool() {
         canvas.tool = Tool(rawValue: tools.selectedSegment) ?? .rectangle
@@ -229,6 +235,7 @@ final class Editor: NSObject, NSWindowDelegate {
         do {
             let bytes = try png(canvas.export())
             guard copyLocal(bytes, type: .png) else { status.stringValue = "无法写入剪贴板"; return }
+            output?(bytes)
             notice = "图片已复制"
             window.close()
         } catch { status.stringValue = error.localizedDescription }
@@ -243,10 +250,20 @@ final class Editor: NSObject, NSWindowDelegate {
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             do {
-                try png(self.canvas.export()).write(to: url, options: .atomic)
-                self.status.stringValue = "已保存 PNG"
+                let data = try png(self.canvas.export())
+                try data.write(to: url, options: .atomic)
+                copyLocal(data, type: .png)
+                self.status.stringValue = "已保存 PNG 并复制"
             } catch { NSAlert(error: error).beginSheetModal(for: self.window) }
         }
+    }
+    @objc func pinImage() {
+        guard !reading, !canvas.reviewing else { NSSound.beep(); return }
+        do {
+            let frame = try canvas.export()
+            copyLocal(try png(frame), type: .png)
+            pin?(frame)
+        } catch { status.stringValue = error.localizedDescription }
     }
     @objc func ocr() {
         guard !reading, !canvas.reviewing, window.attachedSheet == nil else { return }

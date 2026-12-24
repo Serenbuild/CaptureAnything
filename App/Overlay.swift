@@ -1,0 +1,548 @@
+import AppKit
+
+enum Mode: String {
+    case capture, ocr, scroll, record
+    var title: String {
+        switch self {
+        case .capture: return "截图"
+        case .ocr: return "取字"
+        case .scroll: return "滚动长截图"
+        case .record: return "录屏"
+        }
+    }
+}
+
+enum Outcome {
+    case copy(CGImage), save(CGImage), pin(CGImage), ocr(CGImage)
+    case scroll(CGRect, CGImage), record(CGRect)
+}
+
+/// 覆盖层用非激活面板：拿得到键盘，又不抢走当前应用的焦点。
+final class OverlayPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// 在画面之上画遮罩、边框、控制点和放大镜，自身不接收事件。
+private final class Shade: NSView {
+    weak var owner: OverlayView?
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) { owner?.drawShade() }
+}
+
+final class OverlayView: NSView {
+    let image: CGImage
+    let mode: Mode
+    let scale: CGFloat
+    let windows: [Target]
+    let origin: CGPoint
+    var done: ((Outcome?) -> Void)?
+    var claimed: (() -> Void)?
+
+    private let shade = Shade()
+    private(set) var selection: CGRect?
+    private(set) var canvas: Canvas?
+    private(set) var toolbar: Toolbar?
+    private var hover: CGRect?
+    private var hoverName = ""
+    private var levels = [CGRect]()
+    private var level = 0
+    private var elementMode = Detect.elementsAllowed
+    private var cursor: CGPoint?
+    private var start: CGPoint?
+    private var dragged = false
+    private var grab: (handle: Int, rect: CGRect, point: CGPoint)?
+    private var colorIndex = 0
+    private var widthIndex = 1
+    private var busy = false
+    private var status = ""
+    private var scrollAccumulator: CGFloat = 0
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+
+    init(size: CGSize, image: CGImage, mode: Mode, scale: CGFloat, windows: [Target], origin: CGPoint) {
+        self.image = image
+        self.mode = mode
+        self.scale = scale
+        self.windows = windows
+        self.origin = origin
+        super.init(frame: CGRect(origin: .zero, size: size))
+        // 冻结画面直接交给图层，移动鼠标时只重绘遮罩。
+        let photo = CALayer()
+        photo.contents = image
+        photo.frame = bounds
+        wantsLayer = true
+        layer?.addSublayer(photo)
+        shade.frame = bounds
+        shade.owner = self
+        shade.wantsLayer = true
+        addSubview(shade)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited,
+                                                             .activeAlways, .inVisibleRect], owner: self))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func redraw() { shade.needsDisplay = true }
+
+    private func location(_ event: NSEvent) -> CGPoint {
+        let p = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: min(max(p.x, 0), bounds.width), y: min(max(p.y, 0), bounds.height))
+    }
+
+    private func snapped(_ r: CGRect) -> CGRect {
+        let minX = (r.minX*scale).rounded()/scale, minY = (r.minY*scale).rounded()/scale
+        let maxX = (r.maxX*scale).rounded()/scale, maxY = (r.maxY*scale).rounded()/scale
+        return CGRect(x: minX, y: minY, width: maxX-minX, height: maxY-minY).intersection(bounds)
+    }
+
+    /// 只引用整屏缓冲的一块，拖动控制点时不复制像素。
+    private func crop(_ rect: CGRect) -> CGImage? {
+        image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral)
+    }
+    /// 交给外部前复制一份，避免贴图等长期持有整屏缓冲。
+    private func detached(_ part: CGImage) -> CGImage { (try? flattened(part)) ?? part }
+
+    /// 选区归属的应用名，用作文件名。
+    var sourceName: String {
+        guard let selection else { return "" }
+        let center = CGPoint(x: selection.midX, y: selection.midY)
+        return windows.first { $0.rect.contains(center) }?.name ?? ""
+    }
+
+    // MARK: 悬停识别
+
+    func track(_ point: CGPoint) {
+        guard selection == nil, start == nil else { return }
+        cursor = point
+        let window = windows.first { $0.rect.contains(point) }
+        levels = []
+        if elementMode, let window {
+            let global = CGPoint(x: point.x + origin.x, y: point.y + origin.y)
+            levels = Detect.elements(pid: window.pid, at: global)
+                .map { $0.offsetBy(dx: -origin.x, dy: -origin.y).intersection(window.rect) }
+                .filter { $0.width >= 16 && $0.height >= 12 }
+        }
+        if let window, levels.last.map({ abs($0.width - window.rect.width) + abs($0.height - window.rect.height) > 6 }) ?? true {
+            levels.append(window.rect)
+        }
+        hoverName = window?.name ?? "整个屏幕"
+        level = min(level, max(0, levels.count - 1))
+        hover = levels.isEmpty ? bounds : levels[level]
+        redraw()
+    }
+
+    private func deeper(_ delta: Int) {
+        guard selection == nil, !levels.isEmpty else { return }
+        level = min(max(level + delta, 0), levels.count - 1)
+        hover = levels[level]
+        redraw()
+    }
+
+    // MARK: 选区
+
+    func select(_ rect: CGRect) {
+        let area = snapped(rect)
+        guard area.width >= 4, area.height >= 4, let part = crop(area) else { return }
+        claimed?()
+        selection = area
+        hover = nil
+        switch mode {
+        case .capture: break
+        case .ocr: done?(.ocr(detached(part))); return
+        case .scroll: done?(.scroll(area, detached(part))); return
+        case .record: done?(.record(area)); return
+        }
+        let canvas = Canvas(image: part, scale: scale)
+        canvas.zoom = 1/scale
+        canvas.tool = nil
+        canvas.ink = palette[colorIndex]
+        canvas.thickness = [2, 3, 5][widthIndex]
+        canvas.frame = area
+        canvas.changed = { [weak self] in self?.refresh() }
+        addSubview(canvas, positioned: .below, relativeTo: shade)
+        self.canvas = canvas
+        let bar = Toolbar()
+        bar.press = { [weak self] in self?.perform($0) }
+        addSubview(bar)
+        toolbar = bar
+        status = "回车或双击复制 · 拖动可移动 · 右键重选"
+        place()
+        refresh()
+        window?.makeFirstResponder(self)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    private func place() {
+        guard let selection, let toolbar else { return }
+        let size = toolbar.frame.size
+        var y = selection.maxY + 8
+        if y + size.height > bounds.height - 4 { y = selection.minY - size.height - 8 }
+        if y < 4 { y = selection.maxY - size.height - 10 }
+        let x = min(max(selection.maxX - size.width, 6), bounds.width - size.width - 6)
+        toolbar.setFrameOrigin(CGPoint(x: x, y: max(4, y)))
+    }
+
+    private func reselect() {
+        canvas?.removeFromSuperview(); canvas = nil
+        toolbar?.removeFromSuperview(); toolbar = nil
+        selection = nil
+        busy = false
+        start = nil; grab = nil
+        window?.makeFirstResponder(self)
+        if let cursor { track(cursor) }
+        redraw()
+    }
+
+    private func resize(to rect: CGRect) {
+        guard let canvas, let old = selection else { return }
+        let area = snapped(rect)
+        guard area.width >= 8, area.height >= 8, let part = crop(area) else { return }
+        selection = area
+        canvas.frame.origin = area.origin
+        canvas.rebase(part, shift: CGPoint(x: ((old.minX-area.minX)*scale).rounded(),
+                                           y: ((old.minY-area.minY)*scale).rounded()))
+        canvas.frame.origin = area.origin
+        place()
+        refresh()
+    }
+
+    private func refresh() {
+        guard let canvas, let toolbar else { return }
+        var note = status
+        if canvas.reviewing {
+            note = "将遮挡 \(canvas.candidates.count - canvas.skipped.count)/\(canvas.candidates.count) 处，点框切换，回车确认"
+        }
+        toolbar.show(tool: canvas.tool, color: colorIndex, width: widthIndex, canUndo: canvas.canUndo,
+                     canRedo: canvas.canRedo, reviewing: canvas.reviewing, busy: busy, status: note)
+        redraw()
+    }
+
+    // MARK: 操作
+
+    func perform(_ action: ToolbarAction) {
+        if action == .close { done?(nil); return }
+        guard let canvas, let selection, !busy else { return }
+        switch action {
+        case .tool(let t):
+            canvas.tool = t
+            status = t.map { $0 == .text ? "点击输入文字 · 双击已有文字修改" : "拖动绘制 · 点已有标注可拖动 · Delete 删除" }
+                ?? "回车或双击复制 · 拖动可移动 · 右键重选"
+            if let t, t == .mask { status = "实色遮挡会盖在最上层" }
+        case .color(let i): colorIndex = i; canvas.ink = palette[i]
+        case .width(let i): widthIndex = i; canvas.thickness = [2, 3, 5][i]
+        case .undo: canvas.step(back: true)
+        case .redo: canvas.step(back: false)
+        case .mask: canvas.reviewing ? acceptMasks() : findSensitive()
+        case .confirm, .save, .pin, .ocr:
+            if canvas.reviewing { if action == .confirm { acceptMasks() }; return }
+            guard let exported = try? canvas.export() else { return }
+            let result = detached(exported)
+            switch action {
+            case .confirm: done?(.copy(result))
+            case .save: done?(.save(result))
+            case .pin: done?(.pin(result))
+            default: done?(.ocr(result))
+            }
+            return
+        case .scroll:
+            guard !canvas.reviewing, let part = crop(selection) else { return }
+            done?(.scroll(selection, detached(part))); return
+        case .record:
+            if !canvas.reviewing { done?(.record(selection)) }
+            return
+        case .close: return
+        }
+        refresh()
+        window?.invalidateCursorRects(for: self)
+    }
+
+    private func acceptMasks() {
+        guard let canvas else { return }
+        let count = canvas.candidates.count - canvas.skipped.count
+        status = "已遮挡 \(count) 处，请检查有无遗漏"
+        canvas.acceptMasks()
+    }
+
+    private func findSensitive() {
+        guard let canvas, let frame = try? canvas.export() else { return }
+        busy = true
+        canvas.locked = true
+        status = "正在本机识别…"
+        refresh()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try Privacy.candidates(frame) }
+            DispatchQueue.main.async { [weak self, weak canvas] in
+                guard let self, let canvas, canvas === self.canvas else { return }
+                self.busy = false
+                canvas.locked = false
+                switch result {
+                case .success(let boxes):
+                    self.status = boxes.isEmpty ? "未发现敏感信息，请人工复核" : ""
+                    canvas.candidates = boxes
+                case .failure(let error): self.status = error.localizedDescription
+                }
+                canvas.update()
+            }
+        }
+    }
+
+    // MARK: 鼠标
+
+    private func handles(_ r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+         CGPoint(x: r.maxX, y: r.midY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.midX, y: r.maxY),
+         CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.minX, y: r.midY)]
+    }
+
+    private func handle(at p: CGPoint) -> Int? {
+        guard let selection, canvas?.reviewing != true, !busy else { return nil }
+        return handles(selection).firstIndex { hypot($0.x-p.x, $0.y-p.y) <= 7 }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = superview.map { convert(point, from: $0) } ?? point
+        if let toolbar, toolbar.frame.contains(p) { return super.hitTest(point) }
+        if handle(at: p) != nil { return self }
+        return super.hitTest(point)
+    }
+
+    override func mouseEntered(with event: NSEvent) { window?.makeKey() }
+    override func mouseExited(with event: NSEvent) {
+        if selection == nil { cursor = nil; hover = nil; redraw() }
+    }
+    override func mouseMoved(with event: NSEvent) {
+        let p = location(event)
+        if selection == nil { track(p) }
+        updateCursor(p)
+    }
+
+    private func updateCursor(_ p: CGPoint) {
+        if let toolbar, toolbar.frame.contains(p) { NSCursor.arrow.set(); return }
+        if let h = handle(at: p) {
+            if h == 1 || h == 5 { NSCursor.resizeUpDown.set() }
+            else if h == 3 || h == 7 { NSCursor.resizeLeftRight.set() }
+            else { NSCursor.crosshair.set() }
+        } else if let selection, canvas?.tool == nil, selection.contains(p) {
+            NSCursor.openHand.set()
+        } else { NSCursor.crosshair.set() }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = location(event)
+        if let selection {
+            if let h = handle(at: p) { grab = (h, selection, p) }
+            else if selection.contains(p) {
+                if event.clickCount == 2 { perform(.confirm) }
+                else { grab = (-1, selection, p); NSCursor.closedHand.set() }
+            } else {
+                canvas?.finishText()
+            }
+            return
+        }
+        start = p
+        dragged = false
+        cursor = p
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = location(event)
+        if let grab {
+            var r = grab.rect
+            let dx = p.x-grab.point.x, dy = p.y-grab.point.y
+            if grab.handle < 0 {
+                r.origin.x = min(max(r.minX+dx, 0), bounds.width-r.width)
+                r.origin.y = min(max(r.minY+dy, 0), bounds.height-r.height)
+            } else {
+                var minX = r.minX, minY = r.minY, maxX = r.maxX, maxY = r.maxY
+                if [0, 6, 7].contains(grab.handle) { minX += dx }
+                if [2, 3, 4].contains(grab.handle) { maxX += dx }
+                if [0, 1, 2].contains(grab.handle) { minY += dy }
+                if [4, 5, 6].contains(grab.handle) { maxY += dy }
+                r = box(CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: maxY))
+            }
+            resize(to: r)
+            return
+        }
+        guard let start else { return }
+        cursor = p
+        if !dragged && hypot(p.x-start.x, p.y-start.y) < 4 { return }
+        dragged = true
+        hover = snapped(box(start, p))
+        redraw()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if grab != nil { grab = nil; redraw(); return }
+        guard let start else { return }
+        let p = location(event)
+        self.start = nil
+        if dragged {
+            let area = box(start, p)
+            if area.width >= 4 && area.height >= 4 { select(area) }
+            else { track(p) }
+        } else {
+            // 单击即采用当前预框选的窗口或元素。
+            if hover == nil { track(p) }
+            if let hover { select(hover) }
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if selection != nil && mode == .capture { reselect() } else { done?(nil) }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        scrollAccumulator += event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
+        guard abs(scrollAccumulator) >= 12 else { return }
+        let step = scrollAccumulator > 0 ? 1 : -1
+        scrollAccumulator = 0
+        if selection == nil { deeper(step) }
+        else if canvas?.tool != nil {
+            perform(.width(min(max(widthIndex + step, 0), 2)))
+        }
+    }
+
+    // MARK: 键盘
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command),
+              !(window?.firstResponder is NSTextView) else { return super.performKeyEquivalent(with: event) }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "z": perform(event.modifierFlags.contains(.shift) ? .redo : .undo)
+        case "c": perform(.confirm)
+        case "s": perform(.save)
+        case "w": done?(nil)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if event.keyCode == 53 { done?(nil); return }
+        if selection == nil {
+            switch event.keyCode {
+            case 49: select(bounds)                       // 空格：整屏
+            case 36: if let hover { select(hover) }       // 回车：当前预框选
+            case 48: elementMode.toggle(); level = 0; if let cursor { track(cursor) }  // Tab
+            case 126: deeper(1)
+            case 125: deeper(-1)
+            default:
+                if key == "c", let cursor, let color = colorHex(at: cursor) {
+                    _ = copyText(color)
+                    done?(nil)
+                }
+            }
+            return
+        }
+        switch event.keyCode {
+        case 36, 76: perform(.confirm)
+        case 51, 117: canvas?.deleteSelected()
+        case 123...126:
+            guard var r = selection else { return }
+            let step = event.modifierFlags.contains(.shift) ? 10 : 1/scale
+            if event.keyCode == 123 { r.origin.x -= step }
+            if event.keyCode == 124 { r.origin.x += step }
+            if event.keyCode == 126 { r.origin.y -= step }
+            if event.keyCode == 125 { r.origin.y += step }
+            if bounds.contains(r) { resize(to: r) }
+        default:
+            if let n = Int(key), (1...9).contains(n) { perform(.tool(Tool(rawValue: n-1))); return }
+            let actions: [String: ToolbarAction] = ["v": .tool(nil), "m": .mask, "o": .ocr, "l": .scroll,
+                                                    "r": .record, "p": .pin]
+            if let action = actions[key] { perform(action) }
+        }
+    }
+
+    // MARK: 绘制
+
+    private func colorHex(at p: CGPoint) -> String? {
+        let x = min(Int(p.x*scale), image.width-1), y = min(Int(p.y*scale), image.height-1)
+        guard x >= 0, y >= 0, let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
+              let context = bitmap(1, 1) else { return nil }
+        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        return String(format: "#%02X%02X%02X", data[2], data[1], data[0])
+    }
+
+    fileprivate func drawShade() {
+        let focus = selection ?? hover
+        NSColor.black.withAlphaComponent(focus == nil ? 0.25 : 0.42).setFill()
+        let path = NSBezierPath(rect: bounds)
+        path.windingRule = .evenOdd
+        if let focus { path.append(NSBezierPath(rect: focus)) }
+        path.fill()
+        guard let focus else { return }
+        NSColor.systemMint.setStroke()
+        let outline = NSBezierPath(rect: focus.insetBy(dx: -0.5, dy: -0.5))
+        outline.lineWidth = selection == nil && !dragged ? 3 : 1.5
+        outline.stroke()
+        if selection != nil && canvas?.reviewing != true {
+            for h in handles(focus) {
+                let dot = NSBezierPath(ovalIn: CGRect(x: h.x-4, y: h.y-4, width: 8, height: 8))
+                NSColor.white.setFill(); dot.fill()
+                NSColor.systemMint.setStroke(); dot.lineWidth = 1.5; dot.stroke()
+            }
+        }
+        var label = "\(Int((focus.width*scale).rounded())) × \(Int((focus.height*scale).rounded()))"
+        if selection == nil {
+            if !dragged { label = "\(hoverName)  ·  " + label }
+            if mode != .capture { label = "\(mode.title)  ·  " + label }
+        }
+        let y = focus.minY > 30 ? focus.minY - 26 : focus.minY + 8
+        chip(label, at: CGPoint(x: min(max(focus.minX + 8, 8), bounds.width - 220), y: y))
+        if selection == nil {
+            let tips = "单击选中 · 拖动框选 · 空格全屏" +
+                (levels.count > 1 ? " · 滚轮切换层级" : "") +
+                (Detect.elementsAllowed ? " · Tab 窗口/元素" : "") + " · C 取色 · Esc 取消"
+            let size = (tips as NSString).size(withAttributes: chipAttributes)
+            chip(tips, at: CGPoint(x: bounds.midX - size.width/2, y: bounds.height - 56))
+            if let cursor { loupe(at: cursor) }
+        }
+    }
+
+    private var chipAttributes: [NSAttributedString.Key: Any] {
+        [.foregroundColor: NSColor.white, .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)]
+    }
+
+    private func chip(_ text: String, at point: CGPoint) {
+        let size = (text as NSString).size(withAttributes: chipAttributes)
+        NSColor.black.withAlphaComponent(0.82).setFill()
+        NSBezierPath(roundedRect: CGRect(origin: point, size: size).insetBy(dx: -8, dy: -4),
+                     xRadius: 6, yRadius: 6).fill()
+        (text as NSString).draw(at: point, withAttributes: chipAttributes)
+    }
+
+    /// 像素放大镜：对齐边缘和取色用。
+    private func loupe(at p: CGPoint) {
+        let cells = 13, side: CGFloat = 104
+        var x = p.x + 18, y = p.y + 18
+        if x + side > bounds.width - 6 { x = p.x - 18 - side }
+        if y + side + 28 > bounds.height - 6 { y = p.y - 46 - side }
+        let target = CGRect(x: x, y: y, width: side, height: side)
+        let source = CGRect(x: Int(p.x*scale) - cells/2, y: Int(p.y*scale) - cells/2, width: cells, height: cells)
+        NSColor.black.setFill()
+        NSBezierPath(rect: target.insetBy(dx: -1, dy: -1)).fill()
+        let visible = source.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        if let part = image.cropping(to: visible) {
+            let unit = side / CGFloat(cells)
+            let r = CGRect(x: x + (visible.minX-source.minX)*unit, y: y + (visible.minY-source.minY)*unit,
+                           width: visible.width*unit, height: visible.height*unit)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.imageInterpolation = .none
+            NSImage(cgImage: part, size: visible.size).draw(in: r, from: .zero, operation: .copy, fraction: 1,
+                respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        NSColor.systemMint.setStroke()
+        let unit = side / CGFloat(cells)
+        NSBezierPath(rect: CGRect(x: x + unit*CGFloat(cells/2), y: y + unit*CGFloat(cells/2),
+                                  width: unit, height: unit)).stroke()
+        if let hex = colorHex(at: p) {
+            chip("\(hex)  \(Int(p.x*scale)), \(Int(p.y*scale))", at: CGPoint(x: x + 4, y: y + side + 8))
+        }
+    }
+}

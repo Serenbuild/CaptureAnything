@@ -5,13 +5,15 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum CaptureError: LocalizedError {
-    case screen, size, bitmap, text
+    case screen, size, bitmap, text, recording, gifLength
     var errorDescription: String? {
         switch self {
         case .screen: return "找不到所选显示器，请重新框选。"
         case .size: return "长截图选区至少 96 × 128 像素，最多 1600 万像素。请调整选区。"
         case .bitmap: return "无法生成图像，请缩小选区后重试。"
         case .text: return "没有识别到文字，剪贴板保持不变。"
+        case .recording: return "录屏没有生成可用文件，请重试。"
+        case .gifLength: return "GIF 只支持 60 秒以内的录屏。"
         }
     }
 }
@@ -21,15 +23,25 @@ struct Source {
     let size: CGSize
     let scale: CGFloat
 
-    static func make(_ screen: NSScreen) async throws -> Source {
+    static func content() async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    }
+
+    static func make(_ screen: NSScreen, excluding windows: [Int] = [], excludingSelf: Bool = false,
+                     content: SCShareableContent? = nil) async throws -> Source {
         let key = NSDeviceDescriptionKey("NSScreenNumber")
         guard let id = screen.deviceDescription[key] as? NSNumber else { throw CaptureError.screen }
-        let list = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let list: SCShareableContent
+        if let content { list = content } else { list = try await Source.content() }
         guard let display = list.displays.first(where: { $0.displayID == id.uint32Value }) else {
             throw CaptureError.screen
         }
-        let excluded = list.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+        // 只排除指定的浮层；贴图这类自家窗口应当能被截到。
+        let own = ProcessInfo.processInfo.processIdentifier
+        let excluded = list.windows.filter {
+            windows.contains(Int($0.windowID)) || (excludingSelf && $0.owningApplication?.processID == own)
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: excluded)
         return Source(filter: filter, size: screen.frame.size, scale: screen.backingScaleFactor)
     }
 
@@ -155,8 +167,48 @@ enum TextReader {
         }
         return rows.map { $0.sorted { $0.x < $1.x } }
     }
+    /// 中日韩文字之间不插空格，其余按单词空格连接。
+    static func join(_ pieces: [String]) -> String {
+        func wide(_ c: Character?) -> Bool {
+            guard let v = c?.unicodeScalars.first?.value else { return false }
+            return (0x2E80...0x9FFF).contains(v) || (0xF900...0xFAFF).contains(v) || (0xFF00...0xFF60).contains(v)
+        }
+        return pieces.reduce("") { out, next in
+            if out.isEmpty { return next }
+            return out + (wide(out.last) || wide(next.first) ? "" : " ") + next
+        }
+    }
+
+    /// 中文模型常把代码里的半角标点认成全角；两侧都是 ASCII 时改回来。
+    static func narrow(_ text: String) -> String {
+        let map: [Character: Character] = ["（": "(", "）": ")", "：": ":", "，": ",", "；": ";"]
+        var out = Array(text)
+        for i in out.indices {
+            guard let half = map[out[i]] else { continue }
+            let before = out[..<i].last { $0 != " " }, after = out[(i+1)...].first { $0 != " " }
+            if before?.isASCII ?? true, after?.isASCII ?? true { out[i] = half }
+        }
+        return String(out)
+    }
+
     static func read(_ image: CGImage) throws -> String {
-        try grouped(lines(image)).map { $0.map { $0.text }.joined(separator: " ") }.joined(separator: "\n")
+        // 小选区先放大两倍，细小文字的识别率明显更好。
+        var input = image
+        if image.width < 700 && image.height < 300, let context = bitmap(image.width*2, image.height*2) {
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width*2, height: image.height*2))
+            input = context.makeImage() ?? image
+        }
+        do {
+            return try grouped(lines(input)).map { narrow(join($0.map(\.text))) }.joined(separator: "\n")
+        } catch CaptureError.text {
+            // 没有文字时顺带认一下二维码和条码。
+            let request = VNDetectBarcodesRequest()
+            try? VNImageRequestHandler(cgImage: input, options: [:]).perform([request])
+            let codes = (request.results ?? []).compactMap(\.payloadStringValue)
+            guard !codes.isEmpty else { throw CaptureError.text }
+            return codes.joined(separator: "\n")
+        }
     }
 }
 

@@ -1,0 +1,525 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// 按需启动的工作进程。常驻进程经 stdin 下发命令，空闲一会儿后自行退出并归还全部内存。
+final class App: NSObject, NSApplicationDelegate {
+    private var overlays = [OverlayPanel]()
+    private var scrolling: Scrolling?
+    private var recorder: Recorder?
+    private var editors = [Editor]()
+    private(set) var pins = [Pin]()
+    private var library: Library?
+    private var about: About?
+    private var hotkeys: HotkeySettings?
+    private var toast: NSPanel?
+    private var starting = false
+    private var tasks = 0
+    private var idle: Timer?
+    private var previous: NSRunningApplication?
+    private var input: DispatchSourceRead?
+    private var buffer = ""
+    private var fromAgent = false
+    /// 自检里关掉，否则空闲定时器会中途结束进程。
+    var exitsWhenIdle = true
+    /// 空闲多少秒后退出。停留几秒让连续截图不用重新启动。
+    private let linger: TimeInterval = 8
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMenu()
+        let args = CommandLine.arguments
+        if args.contains("--agent") {
+            fromAgent = true
+            listen()
+            settle()
+        } else {
+            handle("library")
+        }
+    }
+
+    // 没有菜单栏，但文本框里的 ⌘C ⌘V 等仍依赖主菜单。
+    private func installMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        appItem.submenu = NSMenu()
+        main.addItem(appItem)
+        let edit = NSMenuItem()
+        let commands = NSMenu(title: "编辑")
+        for (name,key,sel) in [("全选","a","selectAll:"),("复制","c","copy:"),("粘贴","v","paste:"),("剪切","x","cut:"),("撤销","z","undo:")] {
+            commands.addItem(withTitle: name, action: NSSelectorFromString(sel), keyEquivalent: key)
+        }
+        edit.submenu = commands
+        main.addItem(edit)
+        NSApp.mainMenu = main
+    }
+
+    private func listen() {
+        _ = fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK)
+        let source = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
+        source.setEventHandler { [weak self] in self?.drain() }
+        source.resume()
+        input = source
+    }
+
+    @discardableResult
+    private func drain() -> Bool {
+        var bytes = [UInt8](repeating: 0, count: 256)
+        let count = read(STDIN_FILENO, &bytes, bytes.count)
+        if count == 0 {          // 常驻进程已经退出
+            input?.cancel(); input = nil
+            fromAgent = false
+            settle()
+            return false
+        }
+        guard count > 0 else { return false }
+        buffer += String(decoding: bytes[0..<count], as: UTF8.self)
+        var handled = false
+        while let end = buffer.firstIndex(of: "\n") {
+            let command = String(buffer[..<end])
+            buffer.removeSubrange(...end)
+            handle(command)
+            handled = true
+        }
+        return handled
+    }
+
+    private var active: Bool {
+        starting || tasks > 0 || !overlays.isEmpty || scrolling != nil || recorder != nil ||
+        !editors.isEmpty || !pins.isEmpty || library != nil || about != nil || hotkeys != nil
+    }
+
+    private func settle() {
+        idle?.invalidate()
+        idle = nil
+        guard exitsWhenIdle, !active else { return }
+        idle = Timer.scheduledTimer(withTimeInterval: fromAgent ? linger : 2.2, repeats: false) { [weak self] _ in
+            guard let self, !self.active else { return }
+            // 退出前再读一次管道，避免丢掉刚按下的快捷键。
+            if self.fromAgent && self.drain() { return }
+            NSApp.terminate(nil)
+        }
+    }
+
+    func handle(_ command: String) {
+        defer { settle() }
+        if command == "quit" { NSApp.terminate(nil); return }
+        switch command {
+        case "library": showLibrary(); return
+        case "about": showAbout(); return
+        case "hotkeys": showHotkeys(); return
+        case "autoupdate": checkQuietly(); return
+        default: break
+        }
+        guard let mode = Mode(rawValue: command) else { return }
+        if let recorder, mode == .record { recorder.finish(); return }
+        if let scrolling {
+            if mode == .scroll { scrolling.finish() } else { notify("请先完成或取消滚动截屏") }
+            return
+        }
+        start(mode)
+    }
+
+    // MARK: 框选
+
+    private func start(_ mode: Mode) {
+        guard !starting, overlays.isEmpty else { return }
+        starting = true
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            let dialog = NSAlert()
+            dialog.messageText = "需要屏幕录制权限"
+            dialog.informativeText = "请在系统设置里允许 CaptureAnything 录制屏幕，然后再按一次快捷键。截图与识别都在本机完成。"
+            dialog.addButton(withTitle: "打开系统设置")
+            dialog.addButton(withTitle: "稍后")
+            NSApp.activate(ignoringOtherApps: true)
+            if dialog.runModal() == .alertFirstButtonReturn { openPrivacy("Privacy_ScreenCapture") }
+            starting = false
+            return
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        previous = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        // 自己的提示条和录屏控件不能进画面；贴图保留。
+        var hidden = recorder?.windowNumbers ?? []
+        if let toast { hidden.append(toast.windowNumber) }
+        toast?.orderOut(nil)
+        let screens = NSScreen.screens
+        // 窗口列表要和冻结画面在同一时刻取。
+        let windows = screens.map { Detect.windows(on: CGDisplayBounds($0.displayID)) }
+        Task { @MainActor in
+            defer { self.starting = false; self.settle() }
+            do {
+                let content = try await Source.content()
+                var shots = [(NSScreen, [Target], CGImage, CGFloat)]()
+                for (screen, targets) in zip(screens, windows) {
+                    let source = try await Source.make(screen, excluding: hidden, content: content)
+                    shots.append((screen, targets, try await source.capture(), source.scale))
+                }
+                self.present(mode, shots)
+            } catch { self.notify(error.localizedDescription) }
+        }
+    }
+
+    private func present(_ mode: Mode, _ shots: [(NSScreen, [Target], CGImage, CGFloat)]) {
+        let mouse = NSEvent.mouseLocation
+        for (screen, windows, image, scale) in shots {
+            let panel = OverlayPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.level = .screenSaver
+            panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.transient]
+            panel.hasShadow = false
+            panel.hidesOnDeactivate = false
+            panel.acceptsMouseMovedEvents = true
+            panel.animationBehavior = .none
+            panel.setFrame(screen.frame, display: false)
+            let view = OverlayView(size: screen.frame.size, image: image, mode: mode, scale: scale,
+                                   windows: windows, origin: CGDisplayBounds(screen.displayID).origin)
+            view.claimed = { [weak self, weak panel] in
+                // 选区定在一块屏幕上后，其他屏幕的遮罩撤掉。
+                guard let self, let panel else { return }
+                for other in self.overlays where other !== panel { other.orderOut(nil) }
+                self.overlays = [panel]
+                panel.makeKey()
+            }
+            view.done = { [weak self, weak view] outcome in
+                guard let self, let view else { return }
+                self.finish(outcome, name: view.sourceName, screen: screen, area: view.selection)
+            }
+            panel.contentView = view
+            overlays.append(panel)
+            panel.orderFrontRegardless()
+            if screen.frame.contains(mouse) {
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKey()
+                panel.makeFirstResponder(view)
+                view.track(CGPoint(x: mouse.x - screen.frame.minX, y: screen.frame.maxY - mouse.y))
+                NSCursor.crosshair.set()
+            }
+        }
+    }
+
+    private func closeOverlays() {
+        for panel in overlays { panel.orderOut(nil) }
+        overlays.removeAll()
+    }
+
+    func finish(_ outcome: Outcome?, name: String, screen: NSScreen, area: CGRect?) {
+        closeOverlays()
+        defer { settle() }
+        // 除了另存为要弹文件面板，其余操作都把焦点还给原来的应用。
+        if case .save? = outcome {} else { restoreFocus() }
+        guard let outcome else { return }
+        switch outcome {
+        case .copy(let image): deliver(image, app: name)
+        // 另存为和贴图同样先复制并存入截图库，取消保存面板也不会丢图。
+        case .save(let image):
+            deliver(image, app: name)
+            saveAs(image, app: name) { [weak self] in self?.restoreFocus() }
+        case .pin(let image):
+            deliver(image, app: name)
+            guard let area else { return }
+            pin(image, CGRect(x: screen.frame.minX+area.minX, y: screen.frame.maxY-area.maxY,
+                              width: area.width, height: area.height))
+        case .ocr(let image): readText(image)
+        case .scroll(let area, let image): startScrolling(screen, area, image, app: name)
+        case .record(let area): startRecording(screen, area, app: name)
+        }
+    }
+
+    private func restoreFocus() {
+        guard let previous, !previous.isTerminated else { return }
+        NSApp.yieldActivation(to: previous)
+        previous.activate(options: [])
+    }
+
+    // MARK: 结果处理
+
+    /// 复制到剪贴板并按设置存进截图库，不弹任何窗口。
+    private func deliver(_ image: CGImage, app: String, tag: String = "") {
+        tasks += 1
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () -> Data in try png(image) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let data):
+                    if !copyLocal(data, type: .png) { self.notify("无法写入剪贴板") }
+                    if Prefs.autoSave {
+                        do { try Store.save(data, app: app, tag: tag); self.library?.reload() }
+                        catch { self.notify("已复制，但存入截图库失败：\(error.localizedDescription)") }
+                    }
+                case .failure(let error): self.notify(error.localizedDescription)
+                }
+                self.tasks -= 1
+                self.settle()
+            }
+        }
+    }
+
+    private func readText(_ image: CGImage) {
+        tasks += 1
+        recognize(image) { result in
+            switch result {
+            case .success(let text):
+                let preview = text.replacingOccurrences(of: "\n", with: " ")
+                let head = preview.count > 28 ? String(preview.prefix(28)) + "…" : preview
+                self.notify(copyText(text) ? "已复制 \(text.count) 字：\(head)" : "复制失败")
+            case .failure(let error): self.notify(error.localizedDescription)
+            }
+            self.tasks -= 1
+            self.settle()
+        }
+    }
+
+    private func saveAs(_ image: CGImage, app: String, then: (() -> Void)? = nil) {
+        tasks += 1
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        let format = DateFormatter()
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        panel.nameFieldStringValue = [format.string(from: Date()), app].filter { !$0.isEmpty }.joined(separator: " ") + ".png"
+        panel.level = .floating
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { response in
+            if response == .OK, let url = panel.url {
+                do { try png(image).write(to: url, options: .atomic) }
+                catch { self.notify(error.localizedDescription) }
+            }
+            then?()
+            self.tasks -= 1
+            self.settle()
+        }
+    }
+
+    /// 来自长图编辑器和截图库的贴图：放在当前屏幕中间，过大的先缩到能看全。
+    func pinCentered(_ image: CGImage) {
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main else { return }
+        let natural = CGSize(width: CGFloat(image.width)/screen.backingScaleFactor,
+                             height: CGFloat(image.height)/screen.backingScaleFactor)
+        let visible = screen.visibleFrame
+        let fit = min(1, visible.width*0.8/natural.width, visible.height*0.8/natural.height)
+        let size = CGSize(width: natural.width*fit, height: natural.height*fit)
+        let step = CGFloat(pins.count % 8) * 24   // 多张错开，不完全重叠
+        pin(image, CGRect(x: visible.midX - size.width/2 + step, y: visible.midY - size.height/2 - step,
+                          width: size.width, height: size.height), natural: natural)
+        settle()
+    }
+
+    private func pin(_ image: CGImage, _ frame: CGRect, natural: CGSize? = nil) {
+        let pin = Pin(image: image, frame: frame, natural: natural)
+        pin.closed = { [weak self] closed in
+            self?.pins.removeAll { $0 === closed }
+            self?.settle()
+        }
+        pin.closeAll = { [weak self] in
+            for p in self?.pins ?? [] { p.close() }
+        }
+        pin.copy = { [weak self] image in
+            if let data = try? png(image), copyLocal(data, type: .png) { self?.notify("图片已复制") }
+        }
+        pin.read = { [weak self] in self?.readText($0) }
+        pin.save = { [weak self] in self?.saveAs($0, app: "") }
+        pins.append(pin)
+    }
+
+    private func startScrolling(_ screen: NSScreen, _ area: CGRect, _ image: CGImage, app: String) {
+        tasks += 1
+        Task { @MainActor in
+            defer { self.tasks -= 1; self.settle() }
+            do {
+                let source = try await Source.make(screen, excludingSelf: true)
+                let session = try Scrolling(screen: screen, source: source, area: area, image: image)
+                session.done = { [weak self] result, edit in
+                    guard let self else { return }
+                    self.scrolling = nil
+                    switch result {
+                    case .success(let final):
+                        if edit { self.open(final, app: app, screen: screen) }
+                        else {
+                            self.deliver(final, app: app, tag: "长图")
+                            self.notify("长图已复制 · \(final.width) × \(final.height)")
+                        }
+                    case .failure(let error): self.notify(error.localizedDescription)
+                    case .none: break
+                    }
+                    self.settle()
+                }
+                self.scrolling = session
+                session.start()
+            } catch { self.notify(error.localizedDescription) }
+        }
+    }
+
+    private func startRecording(_ screen: NSScreen, _ area: CGRect, app: String) {
+        if recorder != nil { notify("已经在录制中"); return }
+        do {
+            let url = try Store.destination(app: app, tag: "录屏", ext: "mp4")
+            let session = Recorder(screen: screen, area: area, url: url, audio: Prefs.systemAudio)
+            session.done = { [weak self] result in
+                guard let self else { return }
+                self.recorder = nil
+                switch result {
+                case .success(let file):
+                    let board = clipboard
+                    board.prepareForNewContents(with: .currentHostOnly)
+                    board.writeObjects([file as NSURL])
+                    self.notify("录屏已保存并复制，可直接粘贴发送")
+                    self.library?.reload()
+                case .failure(let error): self.notify(error.localizedDescription)
+                }
+                self.settle()
+            }
+            recorder = session
+            session.start()
+        } catch { notify(error.localizedDescription) }
+    }
+
+    // MARK: 窗口
+
+    private func open(_ image: CGImage, app: String, screen: NSScreen) {
+        let controller = Editor(image, scale: screen.backingScaleFactor, screen: screen)
+        controller.done = { [weak self, weak controller] message in
+            self?.editors.removeAll { $0 === controller }
+            if let message { self?.notify(message) }
+            self?.settle()
+        }
+        controller.pin = { [weak self] in self?.pinCentered($0) }
+        controller.output = { [weak self] data in
+            guard Prefs.autoSave else { return }
+            do { try Store.save(data, app: app, tag: "编辑"); self?.library?.reload() }
+            catch { self?.notify("存入截图库失败：\(error.localizedDescription)") }
+        }
+        editors.append(controller)
+        controller.show()
+        settle()
+    }
+
+    private func showLibrary() {
+        if library == nil {
+            let window = Library()
+            window.closed = { [weak self] in
+                self?.library = nil
+                self?.windowsChanged()
+            }
+            window.shortcuts = { [weak self] in self?.showHotkeys() }
+            window.about = { [weak self] in self?.showAbout() }
+            window.edit = { [weak self, weak window] url in
+                guard let image = Store.load(url), let screen = window?.window.screen ?? NSScreen.main else {
+                    self?.notify("无法打开这个文件")
+                    return
+                }
+                self?.open(image, app: "", screen: screen)
+            }
+            window.notify = { [weak self] in self?.notify($0) }
+            window.pin = { [weak self] url in
+                if let image = Store.load(url) { self?.pinCentered(image) }
+                else { self?.notify("无法打开这个文件") }
+            }
+            window.quit = { [weak self] in self?.quitAll() }
+            library = window
+        }
+        windowsChanged()
+        library?.show()
+    }
+
+    /// 有正常窗口时出现在 Dock 和 ⌘Tab 里，全关掉后消失。
+    private func windowsChanged() {
+        NSApp.setActivationPolicy(library != nil || about != nil || hotkeys != nil ? .regular : .accessory)
+        settle()
+    }
+
+    private func quitAll() {
+        if fromAgent { kill(getppid(), SIGTERM) }
+        NSApp.terminate(nil)
+    }
+
+    private func showHotkeys() {
+        if hotkeys == nil {
+            let window = HotkeySettings()
+            window.closed = { [weak self] in
+                self?.hotkeys = nil
+                self?.library?.reload()
+                self?.windowsChanged()
+            }
+            hotkeys = window
+        }
+        windowsChanged()
+        hotkeys?.show()
+    }
+
+    private func showAbout() {
+        if about == nil {
+            let window = About()
+            window.closed = { [weak self] in
+                self?.about = nil
+                self?.windowsChanged()
+            }
+            window.installed = { [weak self] target in
+                Updater.relaunch(target)
+                self?.quitAll()
+            }
+            about = window
+            // 从「更新到 x」点进来时直接给出安装按钮。
+            if let found = UserDefaults.standard.string(forKey: "availableVersion"),
+               Updater.newer(found, than: Updater.current) { window.check() }
+        }
+        windowsChanged()
+        about?.show()
+    }
+
+    /// 每日自动检查：只记下版本号让菜单显示一行，不打断用户。
+    private func checkQuietly() {
+        tasks += 1
+        UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
+        Task { @MainActor in
+            defer { self.tasks -= 1; self.settle() }
+            guard let result = try? await Updater.check() else { return }
+            UserDefaults.standard.set(result.version, forKey: "availableVersion")
+            Hotkeys.post(Updater.availableNotice)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        handle("library")
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let recorder else { return .terminateNow }
+        recorder.finish()
+        DispatchQueue.main.asyncAfter(deadline: .now()+1.5) { NSApp.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+
+    // MARK: 提示
+
+    func notify(_ message: String) {
+        toast?.orderOut(nil)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main else { return }
+        let label = NSTextField(labelWithString: message)
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 13,weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
+        label.sizeToFit()
+        let w = min(screen.visibleFrame.width-40,max(146,label.frame.width+32))
+        let rect = CGRect(x: screen.frame.midX-w/2,y: screen.visibleFrame.maxY-70,width: w,height: 36)
+        let panel = NSPanel(contentRect: rect,styleMask: [.borderless,.nonactivatingPanel],backing: .buffered,defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.ignoresMouseEvents = true
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.contentView?.wantsLayer = true
+        panel.contentView?.layer?.cornerRadius = 10
+        panel.contentView?.layer?.backgroundColor = NSColor(white: 0.1, alpha: 0.94).cgColor
+        label.alignment = .center
+        label.frame = CGRect(x: 12, y: 9, width: w-24, height: 18)
+        panel.contentView?.addSubview(label)
+        panel.orderFrontRegardless()
+        toast = panel
+        DispatchQueue.main.asyncAfter(deadline: .now()+1.8) { [weak self, weak panel] in
+            panel?.orderOut(nil)
+            if self?.toast === panel { self?.toast = nil }
+        }
+    }
+}
