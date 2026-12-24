@@ -9,7 +9,9 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 按芯片选安装包：`…-apple-silicon.dmg`（M 系列）或 `…-intel.dmg`（左上角苹果菜单「关于本机」里可查看芯片）。
 
-本地构建（见下），或在 [macOS 构建记录](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml) 下载 dev 分支对应芯片的 DMG，把应用拖入「应用程序」后打开。
+在 [Releases](https://github.com/Serenbuild/CaptureAnything/releases/latest) 页面下载对应芯片的 DMG，把应用拖入「应用程序」后打开；也可以自己[本地构建](#本地构建)。
+
+安装包没有经过 Apple 公证，第一次打开会被系统拦下。macOS 15 及以上：先打开一次，再到「系统设置 → 隐私与安全性」点「仍要打开」。macOS 14：在「应用程序」里右键点应用，选「打开」。
 
 第一次启动会打开一份可跳过的使用引导，之后启动只在菜单栏出现取景框图标，不弹窗口。点图标可以执行下表的操作、改快捷键、重看引导、查看版本或退出；应用运行时再打开一次（启动台、Spotlight）会显示截图库。
 
@@ -31,7 +33,7 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 菜单栏「关于 CaptureAnything」显示版本号，可手动检查更新。默认每天自动检查一次（可关闭），发现新版本只在菜单里多一行「更新到 x.y.z…」，不弹窗。安装前按 GitHub 提供的 SHA-256 校验安装包，旧版本移到废纸篓。
 
-更新读取本仓库的 GitHub Releases。**仓库私有时应用读不到发布信息。** 安装包目前是临时签名，更新后系统会要求重新授权屏幕录制。
+更新读取本仓库的 GitHub Releases。安装包目前是临时签名，更新后系统会要求重新授权屏幕录制。
 
 发布新版本：改 `App/Info.plist` 里的版本号，提交后打同名 tag（如 `v0.3.0`）并推送，`release.yml` 会构建并创建 Release。
 
@@ -100,7 +102,7 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 ## 滚动技巧
 
-框住实际滚动的内容区，避开固定导航、侧栏、滚动条。慢速向下滚，每次保留半屏以上重叠。看到未拼接提示时滚回上一次位置。目前只支持纵向向下，输出上限 30,000 行或 16,777,216 像素。
+框住实际滚动的内容区，避开固定导航、侧栏、滚动条。慢速向下滚，每次保留半屏以上重叠。看到未拼接提示时滚回上一次位置。目前只支持纵向向下，高度上限 80000 像素。
 
 ## 本地构建
 
@@ -121,3 +123,7 @@ bash Scripts/smoke.sh   # 常驻进程内存须低于 14 MB
 3. 结束截图后焦点是否回到原应用。
 4. 录屏：时长、画质、静止画面、系统声音。
 5. 长截图、贴图、辅助功能元素识别。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 Seren
