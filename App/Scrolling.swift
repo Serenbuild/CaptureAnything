@@ -1,4 +1,52 @@
 import AppKit
+import Carbon.HIToolbox
+
+/// 自动滚动时的「随时停下」：Esc、空格、点击别处，或自己动手滚。
+final class StopSwitch {
+    /// 自己发出的滚动事件带上这个记号。
+    static let marker: Int64 = 0x43415054
+    var stop: (() -> Void)?
+    private var keys = [EventHotKeyRef]()
+    private var handler: EventHandlerRef?
+    private var monitor: Any?
+
+    func arm(_ on: Bool) {
+        for key in keys { UnregisterEventHotKey(key) }
+        keys.removeAll()
+        if let handler { RemoveEventHandler(handler) }
+        handler = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        guard on else { return }
+        // 用热键接住 Esc 和空格，它们就不会传给下面的网页。只在滚动期间占用。
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, data in
+            Unmanaged<StopSwitch>.fromOpaque(data!).takeUnretainedValue().stop?()
+            return noErr
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        for (i, code) in [kVK_Escape, kVK_Space].enumerated() {
+            var key: EventHotKeyRef?
+            RegisterEventHotKey(UInt32(code), 0, EventHotKeyID(signature: 0x53544F50, id: UInt32(i)),
+                                GetApplicationEventTarget(), 0, &key)
+            if let key { keys.append(key) }
+        }
+        let since = ProcessInfo.processInfo.systemUptime
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) {
+            [weak self] event in
+            if event.type == .scrollWheel {
+                // 只认硬件来的滚动；刚开始时残留的惯性也不算。
+                guard let raw = event.cgEvent, raw.getIntegerValueField(.eventSourceUnixProcessID) == 0,
+                      raw.getIntegerValueField(.eventSourceUserData) != Self.marker,
+                      event.scrollingDeltaY != 0, ProcessInfo.processInfo.systemUptime - since > 0.4 else { return }
+            }
+            // 热键没接住时的后备。
+            if event.type == .keyDown && ![kVK_Escape, kVK_Space].contains(Int(event.keyCode)) { return }
+            self?.stop?()
+        }
+    }
+    deinit { arm(false) }
+}
+
 
 /// 滚动长截图：可以自己用滚轮、触控板向下滚，也可以让它自动滚。
 final class Scrolling: NSObject {
@@ -23,19 +71,30 @@ final class Scrolling: NSObject {
     }
     /// 正数表示向页面下方滚动，单位是点。
     var scroll: (CGFloat) -> Void = { points in
-        for _ in 0..<4 {
-            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                    wheel1: Int32(-(points/4).rounded()), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
-        }
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                            wheel1: Int32(-points), wheel2: 0, wheel3: 0)
+        event?.setIntegerValueField(.eventSourceUserData, value: StopSwitch.marker)
+        event?.post(tap: .cghidEventTap)
     }
+    private let stopSwitch = StopSwitch()
+    lazy var arm: (Bool) -> Void = { [stopSwitch] in stopSwitch.arm($0) }
+    /// 自动滚动的速度，点/秒。
+    static let pace: CGFloat = 320
     var shows = true
 
     private(set) var auto = false
     private(set) var reachedBottom = false
     private(set) var rows = 0
     private var stitcher: Joiner?
-    private var step: CGFloat
-    private var still = 0
+    private var speed = Scrolling.pace
+    private var ticker: Timer?
+    private var lastTick = 0.0
+    private var carry: CGFloat = 0
+    /// 自动滚动累计发出的距离，以及最后一次对上时它的值。
+    private var posted: CGFloat = 0
+    private var anchor: CGFloat = 0
+    private var lastGain = Date()
+    private var rolledBack = false
     private var failures = 0
     private var suspended = false
     private var wantsEditor = false
@@ -53,7 +112,6 @@ final class Scrolling: NSObject {
     init(screen: NSScreen, area: CGRect) {
         self.screen = screen
         self.area = area
-        step = area.height * 0.4
         let frame = screen.frame
         let rect = CGRect(x: frame.minX+area.minX, y: frame.maxY-area.maxY, width: area.width, height: area.height)
         let safe = screen.visibleFrame
@@ -65,6 +123,7 @@ final class Scrolling: NSObject {
         guide = NSPanel(contentRect: rect.insetBy(dx: -2,dy: -2), styleMask: [.borderless,.nonactivatingPanel],
                         backing: .buffered, defer: false)
         super.init()
+        stopSwitch.stop = { [weak self] in self?.interrupt() }
         for panel in [hud,guide] {
             panel.level = .floating
             panel.isOpaque = false
@@ -132,7 +191,7 @@ final class Scrolling: NSObject {
     }
 
     @objc func toggleAuto() {
-        if auto { pauseAuto("已暂停，可手动滚动"); return }
+        if auto { interrupt(); return }
         guard permitted() else {
             suspended = true
             say("自动滚动需要辅助功能权限", warning: true)
@@ -143,16 +202,46 @@ final class Scrolling: NSObject {
         auto = true
         reachedBottom = false
         accepting = true
-        still = 0
         failures = 0
-        step = area.height * 0.4
+        rolledBack = false
+        speed = Self.pace
+        carry = 0
+        anchor = posted
         lastGood = Date()
+        lastGain = Date()
+        lastTick = ProcessInfo.processInfo.systemUptime
         autoButton.title = "暂停"
         // 滚动事件发给指针下的窗口，所以先把指针放到选区中间。
         let bounds = CGDisplayBounds(screen.displayID)
         movePointer(CGPoint(x: bounds.minX + area.midX, y: bounds.minY + area.midY))
-        say("自动滚动中 · 指针移开即暂停")
+        arm(true)
+        say("滚动中 · Esc 或空格暂停")
+        // 按屏幕节奏小步滚动，看起来是连续的。
+        let timer = Timer(timeInterval: 1.0/60, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
         if !busy { sample() }
+    }
+
+    /// 使用者叫停。
+    func interrupt() {
+        if auto { pauseAuto("已暂停 · \(rows) px") }
+    }
+
+    private func tick() {
+        guard auto, !closed else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = min(now - lastTick, 0.05)
+        lastTick = now
+        if pointerAway { pauseAuto("指针移开了，已暂停", warning: true); return }
+        // 连续对不上时原地等一等，别越滚越远。
+        if failures >= 2 { return }
+        carry += speed * CGFloat(elapsed)
+        let points = carry.rounded(.down)
+        guard points >= 1 else { return }
+        carry -= points
+        posted += points
+        scroll(points)
     }
 
     /// 授权面板关掉后恢复采集。
@@ -164,9 +253,17 @@ final class Scrolling: NSObject {
     }
 
     private func pauseAuto(_ text: String, warning: Bool = false) {
-        auto = false
-        autoButton.title = "自动滚动"
+        let wasRunning = auto
+        stopTicking()
+        if wasRunning { autoButton.title = "继续" }
         say(text, warning: warning)
+    }
+
+    private func stopTicking() {
+        ticker?.invalidate()
+        ticker = nil
+        if auto { arm(false) }
+        auto = false
     }
 
     private func say(_ text: String, warning: Bool = false) {
@@ -175,7 +272,7 @@ final class Scrolling: NSObject {
     }
 
     private func schedule() {
-        DispatchQueue.main.asyncAfter(deadline: .now()+(auto ? 0.03 : 0.1)) { [weak self] in self?.sample() }
+        DispatchQueue.main.asyncAfter(deadline: .now()+(auto ? 0.02 : 0.1)) { [weak self] in self?.sample() }
     }
 
     /// 指针离开选区（或停在控制条上）时，滚动事件会跑到别处，必须停下。
@@ -190,23 +287,17 @@ final class Scrolling: NSObject {
             halt("两分钟没有新内容，已停止采集")
             return
         }
-        if auto && pointerAway { pauseAuto("指针移开了，已暂停", warning: true) }
         busy = true
+        let at = posted
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let frame: CGImage
-                if self.auto {
-                    self.scroll(self.step)
-                    frame = try await self.settled(grab)
-                } else {
-                    frame = try await grab()
-                }
+                let frame = try await grab()
                 guard !self.closed else { return }
                 self.queue.async(execute: DispatchWorkItem { [weak self] in
                     let status = stitcher.push(frame)
                     let total = stitcher.rows
-                    DispatchQueue.main.async { self?.received(status, rows: total) }
+                    DispatchQueue.main.async { self?.received(status, rows: total, at: at) }
                 })
             } catch {
                 self.busy = false
@@ -215,65 +306,52 @@ final class Scrolling: NSObject {
         }
     }
 
-    /// 等页面停稳：连续两帧基本一样为止。
-    private func settled(_ grab: () async throws -> CGImage) async throws -> CGImage {
-        try await Task.sleep(nanoseconds: 120_000_000)
-        var frame = try await grab()
-        var mark = fingerprint(frame)
-        for _ in 0..<10 {
-            try await Task.sleep(nanoseconds: 80_000_000)
-            let next = try await grab()
-            let other = fingerprint(next)
-            let changed = zip(mark, other).reduce(0) { $0 + (abs(Int($1.0) - Int($1.1)) > 8 ? 1 : 0) }
-            frame = next
-            mark = other
-            if changed < 4 { break }
-        }
-        return frame
-    }
-
-    private func fingerprint(_ image: CGImage) -> [UInt8] {
-        var pixels = [UInt8](repeating: 0, count: 64 * 256)
-        pixels.withUnsafeMutableBytes { buffer in
-            CGContext(data: buffer.baseAddress, width: 64, height: 256, bitsPerComponent: 8, bytesPerRow: 64,
-                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?
-                .draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 256))
-        }
-        return pixels
-    }
-
-    private func received(_ status: Int, rows total: Int) {
+    private func received(_ status: Int, rows total: Int, at position: CGFloat) {
         busy = false
         guard !closed else { return }
         rows = total
         switch status {
         case 1...:
-            still = 0
             failures = 0
+            rolledBack = false
+            anchor = position
             lastGood = Date()
-            say(auto ? "自动滚动中 · \(total) px" : "已拼接 \(total) px · 继续向下")
+            lastGain = Date()
+            say(auto ? "滚动中 · Esc 暂停 · \(total) px" : "已拼接 \(total) px · 继续向下")
         case 0:
-            if auto {
-                still += 1
-                if still >= 3 {
-                    reachedBottom = true
-                    pauseAuto("已到底部 · \(total) px，点完成")
-                }
+            failures = 0
+            // 一直在滚、画面却不再变化，就是到底了。
+            if auto && Date().timeIntervalSince(lastGain) > 1.8 && posted - anchor > 200 {
+                reachedBottom = true
+                pauseAuto("已到底部 · \(total) px，点完成")
             }
-        case -2: halt("已达尺寸上限，请点完成"); return
+        case -2: halt("已达高度上限，请点完成"); return
         case -4: halt("画面尺寸变化，已停止采集"); return
         default:
             if auto {
-                // 退回上一个对得上的位置，换小一点的步子再试。
-                scroll(-step)
-                step = max(40, step / 2)
-                failures += 1
-                if failures >= 4 { pauseAuto("这里自动拼不上，请手动滚", warning: true) }
+                if status == -3 { lastGain = Date() }       // 正在滚过已经采过的部分
+                else {
+                    failures += 1
+                    if failures >= 6 { recover() }
+                }
             } else {
                 say(status == -3 ? "请向下滚回刚才的位置" : "没接上，往回滚一点再慢些", warning: true)
             }
         }
         if stopping { deliver() } else { schedule() }
+    }
+
+    /// 先退回最后一次对上的位置、放慢再试；还不行就交给使用者。
+    private func recover() {
+        guard !rolledBack else {
+            pauseAuto("这里接不上，请往回滚一点", warning: true)
+            return
+        }
+        rolledBack = true
+        failures = 0
+        scroll(anchor - posted)
+        posted = anchor
+        speed = max(120, speed * 0.6)
     }
 
     private func halt(_ title: String) {
@@ -285,7 +363,7 @@ final class Scrolling: NSObject {
     @objc func finish() {
         guard !closed, !stopping else { return }
         stopping = true
-        auto = false
+        stopTicking()
         // 第一帧还没到时，等它到了再交付。
         if stitcher != nil && !busy { deliver() }
     }
@@ -298,7 +376,7 @@ final class Scrolling: NSObject {
     private func close(_ output: Result<CGImage,Error>?) {
         guard !closed else { return }
         closed = true
-        auto = false
+        stopTicking()
         guide.orderOut(nil); hud.orderOut(nil)
         done?(output, wantsEditor)
         done = nil

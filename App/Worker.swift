@@ -253,14 +253,15 @@ final class App: NSObject, NSApplicationDelegate {
     // MARK: 结果处理
 
     /// 复制到剪贴板并按设置存进截图库，不弹任何窗口。
-    private func deliver(_ image: CGImage, app: String, tag: String = "") {
+    private func deliver(_ image: CGImage, app: String, tag: String = "", then: (() -> Void)? = nil) {
         tasks += 1
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> Data in try png(image) }
             DispatchQueue.main.async {
                 switch result {
                 case .success(let data):
-                    if !copyLocal(data, type: .png) { self.notify("无法写入剪贴板") }
+                    if copyLocal(data, type: .png) { then?() }
+                    else { self.notify("无法写入剪贴板") }
                     if Prefs.autoSave {
                         do { try Store.save(data, app: app, tag: tag); self.library?.reload() }
                         catch { self.notify("已复制，但存入截图库失败：\(error.localizedDescription)") }
@@ -375,8 +376,11 @@ final class App: NSObject, NSApplicationDelegate {
             case .success(let final):
                 if edit { self.open(final, app: app, screen: screen) }
                 else {
-                    self.deliver(final, app: app, tag: "长图")
-                    self.notify("长图已复制 · \(final.width) × \(final.height)")
+                    // 几万像素的长图要压缩几秒，复制好了再说「已复制」。
+                    if final.height > 15000 { self.notify("正在生成长图…") }
+                    self.deliver(final, app: app, tag: "长图") { [weak self] in
+                        self?.notify("长图已复制 · \(final.width) × \(final.height)")
+                    }
                 }
             case .failure(let error): self.notify(error.localizedDescription)
             case .none: break

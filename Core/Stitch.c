@@ -4,7 +4,9 @@
 #include <limits.h>
 
 #define COLS 80
+/* Largest single frame, and the tallest image a session will build. */
 #define MAX_PIXELS (16*1024*1024)
+#define MAX_ROWS 80000
 struct SAStitch {
     int w,h,length,capacity;
     uint8_t *pixels,*prior,*sample;
@@ -128,7 +130,7 @@ int sa_push(SAStitch *s,const uint8_t *p,size_t count){
     int top=0,bottom=0;
     int d=s->length?offset(s,&top,&bottom):s->h;
     if(d<=0) return d;
-    int next=s->length+d,maximum=min_i(30000,MAX_PIXELS/s->w);
+    int next=s->length+d,maximum=MAX_ROWS;
     if(next>maximum) return -2;
     size_t stride=(size_t)s->w*4;
     if(s->capacity<next){

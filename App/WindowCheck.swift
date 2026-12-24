@@ -589,7 +589,12 @@ func checkScrolling() throws {
     var mouse = CGPoint(x: session.region.midX, y: session.region.midY)
     session.pointer = { mouse }
     session.movePointer = { _ in mouse = CGPoint(x: session.region.midX, y: session.region.midY) }
-    session.scroll = { offset = min(max(offset + Int($0.rounded()), 0), bottom) }
+    var largest: CGFloat = 0, armed = false
+    session.scroll = {
+        largest = max(largest, $0)
+        offset = min(max(offset + Int($0.rounded()), 0), bottom)
+    }
+    session.arm = { armed = $0 }
     var output: CGImage?
     session.done = { result, _ in if case .success(let image)? = result { output = image } }
     session.start()
@@ -600,8 +605,14 @@ func checkScrolling() throws {
     allowed = true
     session.resume(granted: true)
     session.toggleAuto()
-    precondition(session.auto, "auto scroll starts")
-    wait("first step") { session.rows > height }
+    precondition(session.auto && armed, "auto scroll starts and the stop keys are live")
+    wait("first rows") { session.rows > height + 60 }
+    session.interrupt()
+    precondition(!session.auto && !armed && session.autoButton.title == "继续", "can be stopped at any moment")
+    let held = offset
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    precondition(offset == held, "nothing moves once stopped")
+    session.toggleAuto()
     mouse = CGPoint(x: session.region.maxX + 200, y: session.region.midY)
     wait("moving the pointer away pauses") { !session.auto }
     mouse = CGPoint(x: session.region.midX, y: session.region.midY)
@@ -611,6 +622,7 @@ func checkScrolling() throws {
     wait("manual scrolling is stitched") { session.rows == before + 150 }
     session.toggleAuto()
     wait("auto scroll stops at the bottom") { session.reachedBottom }
+    precondition(largest > 0 && largest <= 20 && !armed, "scrolls in small continuous steps")
     precondition(offset == bottom && session.rows == total + header, "every row is captured once")
     session.finish()
     wait("result delivered") { output != nil }

@@ -45,7 +45,7 @@ int main(void){
     render(10,1); assert(add(s)==-1); sa_free(s);
     s=sa_new(W,H); render(0,2); assert(add(s)==H); assert(add(s)==0); sa_free(s);
     s=sa_new(W,H); render(0,0); assert(add(s)==H);
-    for(int i=1;i<150;i++){render(i*200,0);assert(add(s)==(i<=148?200:-2));}
-    assert(sa_height(s)==30000); sa_free(s);
+    for(int i=1;i<400;i++){render(i*200,0);assert(add(s)==(i<=398?200:-2));}
+    assert(sa_height(s)==80000); sa_free(s);
     puts("PASS: BGRA pixels, sticky bars, duplicate, reverse, jump, recovery, ambiguity, bounds");
 }
