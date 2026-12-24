@@ -12,6 +12,9 @@ mkdir -p build/AppIcon.iconset dist
 xcrun swift Scripts/Icon.swift
 iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 
+# 构建目录里的应用不留系统登记，免得在启动台里和已安装的那份重名出现。
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
 STAGE=""
 trap 'if [[ -n "$STAGE" ]]; then rm -rf "$STAGE"; fi' EXIT
 
@@ -62,4 +65,5 @@ for ARCH in "${ARCHS[@]}"; do
     shasum -a 256 "$DMG"
     rm -rf "$STAGE"
     STAGE=""
+    "$LSREGISTER" -u "$PWD/$APP" >/dev/null 2>&1 || true
 done

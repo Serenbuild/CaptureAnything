@@ -106,8 +106,15 @@ enum Updater {
         FileManager.default.isWritableFile(atPath: target.deletingLastPathComponent().path)
     }
 
-    /// 核对安装包里的应用后替换 target，旧版本进废纸篓。
-    static func install(_ dmg: URL, over target: URL, version: String, installed: String = current) throws {
+    static func trash(_ url: URL) throws -> URL? {
+        var trashed: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+        return trashed as URL?
+    }
+
+    /// 核对安装包里的应用后替换 target，旧版本默认进废纸篓。
+    static func install(_ dmg: URL, over target: URL, version: String, installed: String = current,
+                        retire: (URL) throws -> URL? = Updater.trash) throws {
         guard replaceable(target) else { throw UpdateError.location }
         let files = FileManager.default
         let mount = files.temporaryDirectory.appendingPathComponent("capture-mount-\(UUID().uuidString)")
@@ -130,11 +137,10 @@ enum Updater {
             .appendingPathComponent(".CaptureAnything-update-\(UUID().uuidString).app")
         defer { try? files.removeItem(at: staging) }
         try run("/usr/bin/ditto", [app.path, staging.path])
-        var trashed: NSURL?
-        try files.trashItem(at: target, resultingItemURL: &trashed)
+        let old = try retire(target)
         do { try files.moveItem(at: staging, to: target) }
         catch {
-            if let old = trashed as URL? { try? files.moveItem(at: old, to: target) }
+            if let old { try? files.moveItem(at: old, to: target) }
             throw error
         }
     }

@@ -277,7 +277,13 @@ func checkUpdater() throws {
     defer { try? files.removeItem(at: file) }
     precondition((try? Updater.install(file, over: target, version: "9.9.8", installed: "0.3.0")) == nil,
                  "version must match the release")
-    try Updater.install(file, over: target, version: "9.9.9", installed: "0.3.0")
+    // 换下来的假应用留在临时目录，不能丢进用户的废纸篓。
+    let retired = root.appendingPathComponent("retired.app")
+    try Updater.install(file, over: target, version: "9.9.9", installed: "0.3.0") {
+        try files.moveItem(at: $0, to: retired)
+        return retired
+    }
+    precondition(files.fileExists(atPath: retired.path), "old copy retired")
     let now = NSDictionary(contentsOf: target.appendingPathComponent("Contents/Info.plist"))
     precondition(now?["CFBundleShortVersionString"] as? String == "9.9.9", "replaced")
     precondition(!Updater.replaceable(URL(fileURLWithPath: "/Volumes/x/CaptureAnything.app")), "not from a disk image")
