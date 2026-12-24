@@ -1,7 +1,7 @@
 name: macOS preview
 on:
   push:
-    branches: [dev]
+    branches: [dev, main]
   workflow_dispatch:
 permissions:
   contents: read

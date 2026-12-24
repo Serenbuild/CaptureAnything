@@ -1,129 +1,139 @@
 # CaptureAnything
 
-Mac 上的截图、取字、长图、录屏工具。全部在本机完成，平时看不见它。
+[![macOS build](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml/badge.svg?branch=main)](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml)
+[![Preview v0.7.1](https://img.shields.io/badge/preview-v0.7.1-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-30383c?style=flat&logo=apple&logoColor=white)
+![Apple Silicon | Intel](https://img.shields.io/badge/arch-Apple_Silicon_%7C_Intel-456a76?style=flat)
+![Swift · AppKit](https://img.shields.io/badge/Swift-AppKit-e05a35?style=flat&logo=swift&logoColor=white)
 
-**0.7.1 开发预览 · Apple Silicon 与 Intel（分开打包）· macOS 14 及以上**  
-Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运行库，无账号、埋点或会员开关。唯一的联网是检查和下载更新。
+**Screenshots, text recognition, scrolling captures and screen recording for the Mac.** Everything happens on your machine, and you hardly notice it is there.
 
-## 上手
+**English** · [简体中文](README.zh-CN.md) · [Releases](https://github.com/Serenbuild/CaptureAnything/releases) · [Report an issue](https://github.com/Serenbuild/CaptureAnything/issues)
 
-按芯片选安装包：`…-apple-silicon.dmg`（M 系列）或 `…-intel.dmg`（左上角苹果菜单「关于本机」里可查看芯片）。
+<p align="center">
+  <img src="docs/images/capture.png" width="900" alt="CaptureAnything capture view with a selected window, annotations, a masked phone number and the toolbar">
+  <br>
+  <sub>The capture view with annotations, rendered from sample data (interface in Simplified Chinese)</sub>
+</p>
 
-在 [Releases](https://github.com/Serenbuild/CaptureAnything/releases/latest) 页面下载对应芯片的 DMG，把应用拖入「应用程序」后打开；也可以自己[本地构建](#本地构建)。
+Built with Swift / AppKit, ScreenCaptureKit and Vision; the resident process is written in C. No third-party runtime libraries, accounts, analytics or paid tiers. The only network access is checking for and downloading updates.
 
-安装包没有经过 Apple 公证，第一次打开会被系统拦下。macOS 15 及以上：先打开一次，再到「系统设置 → 隐私与安全性」点「仍要打开」。macOS 14：在「应用程序」里右键点应用，选「打开」。
+> **The app's interface is currently in Simplified Chinese only.** Button and menu names below are given in English, with the on-screen Chinese label where it helps you find them.
 
-第一次启动会打开一份可跳过的使用引导，之后启动只在菜单栏出现取景框图标，不弹窗口。点图标可以执行下表的操作、改快捷键、重看引导、查看版本或退出；应用运行时再打开一次（启动台、Spotlight）会显示截图库。
+## Getting started
 
-**屏幕录制权限**：引导或首次截图时点「打开系统设置并授权」，应用会在系统设置旁放一个小面板，把里面的图标拖进列表、打开开关即可。拖不进去时点「自动添加到列表」。辅助功能权限同样处理。
+Download the DMG for your chip from [Releases](https://github.com/Serenbuild/CaptureAnything/releases/latest) — `…-apple-silicon.dmg` (M series) or `…-intel.dmg` (see Apple menu → About This Mac) — and drag the app to Applications. You can also [build it from source](#build-from-source).
 
-预览包使用本地临时签名，未做 Apple 公证。Intel 版尚未在 Intel 实机上验收。**每次换新版本，系统都会把它当成新应用**：如果授权后仍提示没有权限，在「隐私与安全性 → 屏幕录制」里删掉旧条目再重新添加。
+The app is not notarized by Apple, so macOS blocks the first launch. On macOS 15 or later, open it once, then click **Open Anyway** under System Settings → Privacy & Security. On macOS 14, right-click the app in Applications and choose **Open**.
 
-**只需要记一个快捷键**：⌥⌘A 打开截图框选。框好之后再决定做什么：回车复制图片，或点工具条上的取字、长图、录屏、钉住、另存。长图和录屏都有自己的「完成 / 停止」按钮。⌥⌘E 打开截图库，也可以从菜单栏进入。
+The first launch shows a short guide that you can skip. After that the app only adds a viewfinder icon to the menu bar and opens no window. Click the icon to run the actions below, change shortcuts, replay the guide, check the version or quit. Opening the app again while it is running (Launchpad, Spotlight) shows the library.
 
-| 快捷键 | 作用范围 |
+**Screen Recording permission.** In the guide, or on your first capture, click 「打开系统设置并授权」 (open System Settings and allow). The app places a small panel next to System Settings: drag its icon into the list and turn the switch on. If dragging fails, click 「自动添加到列表」 (add to the list). Accessibility permission works the same way.
+
+Preview builds are ad hoc signed. The Intel build has not been verified on Intel hardware yet. **macOS treats every new version as a new app**: if it still reports a missing permission after you granted it, delete the old entry under Privacy & Security → Screen Recording and add it again.
+
+**There is one shortcut to remember**: ⌥⌘A starts a capture. Frame the area first, then decide what to do with it: press Return to copy the image, or use the toolbar to recognise text, capture a scrolling page, record, pin or save. Scrolling captures and recordings have their own Done and Stop buttons. ⌥⌘E opens the library, which is also in the menu bar.
+
+| Shortcut | Where it works |
 | --- | --- |
-| ⌥⌘A | 全局：截图框选 |
-| ⌥⌘E | 全局：打开截图库 |
-| ⌥⌘O | 仅框选界面里：对选区取字（工具条的「取字」按钮和按键 O 同样可用） |
+| ⌥⌘A | Anywhere: start a capture |
+| ⌥⌘E | Anywhere: open the library |
+| ⌥⌘O | In the capture view only: recognise text in the selection (same as the toolbar button and the O key) |
 
-三个都可以在「设置」页里修改或停用（按 Delete）。组合键至少带 ⌘、⌥ 或 ⌃，F1–F20 可以单独使用。系统自带的快捷键要先在系统设置里关闭才能录到。
+All three can be changed or disabled (press Delete) on the settings page. A combination needs at least ⌘, ⌥ or ⌃; F1–F20 can be used alone. To record a shortcut that macOS already uses, turn it off in System Settings first.
 
-## 版本与更新
+## Framing
 
-菜单栏「关于 CaptureAnything」显示版本号，可手动检查更新。默认每天自动检查一次（可关闭），发现新版本只在菜单里多一行「更新到 x.y.z…」，不弹窗。安装前按 GitHub 提供的 SHA-256 校验安装包，旧版本移到废纸篓。
+- Move the pointer over a window to preselect it. **Click** to accept, **drag** for a custom area, press **Space** for the whole screen.
+- With Accessibility permission (granted from the library's settings page), controls and content blocks inside a window can be picked too. **Scroll** to change level, **Tab** to switch between window and element. How fine this gets depends on the target app.
+- A magnifier shows pixels and colour; **C** copies the colour value.
 
-更新读取本仓库的 GitHub Releases。安装包目前是临时签名，更新后系统会要求重新授权屏幕录制。
+Once an area is selected, the toolbar appears beside it:
 
-发布新版本：改 `App/Info.plist` 里的版本号，提交后打同名 tag（如 `v0.3.0`）并推送，`release.yml` 会构建并创建 Release。
-
-## 框选
-
-- 指针移到哪个窗口就预框选哪个窗口。**单击**采用，**拖动**自定义范围，**空格**整个屏幕。
-- 在截图库「设置」里授予辅助功能权限后，可以识别到窗口内的控件和内容块。**滚轮**切换层级，**Tab** 切换窗口 / 元素。能识别多细取决于目标应用。
-- 放大镜显示像素和颜色，**C** 复制色值。
-
-选定后工具条出现在选区旁：
-
-| 按键 | 操作 |
+| Key | Action |
 | --- | --- |
-| 回车 / 双击 / ✓ / ⌘C | 复制到剪贴板并结束（默认同时存入截图库） |
-| 1–9 | 矩形、椭圆、箭头、画笔、高亮、文字、序号、马赛克、实色遮挡 |
-| V | 回到移动 / 缩放选区 |
-| M / O / L / R / P（可选，按钮同样可用） | 自动打码 / 取字 / 长图 / 录屏 / 钉在屏幕上 |
-| ⌘S | 另存为 |
-| ⌘Z / ⇧⌘Z / Delete | 撤销 / 重做 / 删除选中标注 |
-| 右键 / Esc | 重新框选 / 放弃 |
+| Return / double click / ✓ / ⌘C | Copy to the clipboard and finish (also saved to the library by default) |
+| 1–9 | Rectangle, oval, arrow, pen, highlighter, text, number, pixelate, solid mask |
+| V | Back to moving and resizing the selection |
+| M / O / L / R / P (optional, the buttons do the same) | Auto mask / recognise text / scrolling capture / record / pin to screen |
+| ⌘S | Save as |
+| ⌘Z / ⇧⌘Z / Delete | Undo / redo / delete the selected annotation |
+| Right click / Esc | Frame again / discard |
 
-完成、另存为（⌘S）和贴图（P）都会把图片放进剪贴板，并按设置存入截图库；另存为时取消面板也不会丢图。长截图点「完成」同样自动复制。
+Finishing, saving (⌘S) and pinning (P) all put the image on the clipboard and, depending on your settings, save it to the library. Cancelling the save panel does not lose the image. Clicking Done on a scrolling capture copies it too.
 
-点在已有标注上可以拖动它，双击文字可修改，按住 Shift 画正方形、正圆和 45° 箭头。
+Drag an existing annotation to move it, double-click text to edit it, hold Shift for squares, circles and 45° arrows.
 
-**贴图**：可以同时钉多张。拖动移动；滚轮、双指捏合或 ⌘+ / ⌘- 缩放，⌘0 回到原始大小；⌘ 滚轮调透明度。指针移上去点右上角 ✕ 关闭，也可以双击、Esc 或 ⌘W（点一下贴图后生效）；右键菜单里有「关闭全部贴图」。长图编辑器和截图库里的图片也能钉。
+**Pins.** You can pin several images at once. Drag to move; scroll, pinch or press ⌘+ / ⌘- to zoom, ⌘0 for the original size, ⌘-scroll for opacity. Close with the ✕ in the top right corner on hover, a double click, Esc or ⌘W (after clicking the pin once). The context menu can close all pins. Images in the long screenshot editor and the library can be pinned as well.
 
-**划选文字**：框好后，图里的文字可以直接用鼠标划选，松手就复制，不用按 ⌘C。⌘A 全选。划出文字后按回车是关闭并保留文字；点空白处取消。在框内**没有标注的地方双击**则复制图片并结束；双击在标注上保持原来的操作（文字标注是改字）。文字以外的地方拖动仍是移动选区，按住 ⌥ 可以在文字上拖动选区。被马赛克或实色遮挡盖住的字选不中。识别在本机完成。
+**Selecting text.** After framing, drag across text in the image to select it; it is copied when you release, with no ⌘C needed. ⌘A selects all. Return then closes and keeps the text on the clipboard; clicking empty space clears the selection. **Double-clicking a spot with no annotation** copies the image and finishes; double clicks on an annotation keep their usual behaviour (a text annotation opens for editing). Dragging outside text still moves the selection, and ⌥-drag moves it from over text. Text hidden by pixelation or a solid mask cannot be selected. Recognition runs on your Mac.
 
-**取字**：要先看一遍、改一改再复制时用。框好选区后点「取字」（或按 O、⌥⌘O），弹出结果窗口，可以修改，按「复制」或 ⌘↩ 放进剪贴板。勾选「下次不再弹出」后，识别完直接复制；想恢复弹窗，在设置里打开「取字后弹出结果窗口」。
+**Recognise text** (「取字」). Use this to review or edit text before copying it. Frame the area and click the button (or press O or ⌥⌘O), edit in the result window, then click Copy or press ⌘↩. Tick 「下次不再弹出」 (don't show again) to copy straight away next time; you can turn the window back on in settings.
 
-**长图**：框好要滚动的区域后点「长图」。可以自己用滚轮或触控板向下滚，也可以点「自动滚动」（需要辅助功能权限），页面会匀速平滑地往下走。想停随时停：按 Esc 或空格、点一下、自己滚一下或把指针移开都行，点「继续」接着滚。到底部自己停下，点「完成」复制整张图。
+**Scrolling capture** (「长图」). Frame the area that scrolls and click the button. Scroll down yourself with a mouse or trackpad, or click 「自动滚动」 (auto scroll, needs Accessibility permission) to have the page move down smoothly. Stop whenever you like: press Esc or Space, click, scroll yourself or move the pointer away, then continue if you want. It stops by itself at the bottom; click Done to copy the whole image.
 
-吸顶导航和固定的底栏只保留一次。固定侧栏在长图里可能重复出现，只框正文区域可以避免。高度上限 80000 像素；接近上限的宽图生成时会临时占用约 1.2 GB 内存，有些应用可能粘贴不了这么大的图片，可以从截图库里取文件。
+Sticky headers and fixed footers are kept only once. A fixed sidebar may repeat, so frame just the main content. Frame what actually scrolls and leave out scroll bars. When scrolling by hand, go slowly and keep more than half a screen of overlap; if it reports that a frame was not stitched, scroll back to the previous position. Only downward scrolling is supported, up to 80,000 pixels in height. Producing a wide image near that limit temporarily uses about 1.2 GB of memory, and some apps cannot paste an image that large; take the file from the library instead.
 
-**改标注**：画完的标注带控制点，拖标注本身移动，拖圆点改大小（文字和序号拖四角是放大缩小），Delete 删除，双击文字改内容。选「移动选区」箭头时也能拖标注。文字带反色底：红、蓝、黑字配白底，橙、绿、白字配深底。
+**Editing annotations.** Finished annotations have handles: drag the annotation to move it, drag a dot to resize it (the corners of text and number marks scale them), press Delete to remove it, double-click text to change it. Annotations can also be dragged while the arrow (move selection) tool is active. Text gets a contrasting backdrop: white behind red, blue and black, dark behind orange, green and white.
 
-## 截图库
+## Library
 
-文件就存在 `~/Pictures/CaptureAnything/年-月/`，文件名带时间和来源应用名，不建数据库。截图库支持按名称搜索、按类型筛选、重命名、拖到其他应用、导出 GIF、移到废纸篓。
+Files live in `~/Pictures/CaptureAnything/YYYY-MM/`, named with the time and the source app; there is no database. The library can search by name, filter by type, rename, drag to other apps, export GIF and move files to the Trash.
 
-不想留底可以在设置里关掉「自动保存截图」。录屏总是写入这个文件夹。
+If you would rather not keep screenshots, turn off automatic saving in settings. Recordings are always written to this folder.
 
-## 外观
+## Appearance
 
-截图库和设置页与 ToDoAnything、LaunchAnything 使用同一套设计：玫瑰轻语（默认）、晴光漫野、月下墨影、松林清泉四款皮肤。框选外框默认跟随皮肤强调色，也可以在设置里选预设色或自定义。
+The library and settings share a design with ToDoAnything and LaunchAnything, with four themes: 玫瑰轻语 (rose, default), 晴光漫野 (parasol), 月下墨影 (monochrome) and 松林清泉 (pine). The selection border follows the theme's accent colour unless you pick a preset or custom colour.
 
-在截图库里按 ⌘, 打开设置，⌘1–⌘4 切换全部 / 截图 / 长图 / 录屏，⌘F 搜索。
+In the library, ⌘, opens settings, ⌘1–⌘4 switch between all / screenshots / scrolling captures / recordings, and ⌘F searches.
 
-## 录屏
+## Screen recording
 
-录制选定区域为 H.264 MP4（30 帧/秒），结束后文件已在剪贴板，可直接粘贴发送。系统声音默认关闭，可在设置里打开。暂不支持麦克风。GIF 从截图库导出，限 60 秒以内。
+Records the selected area to H.264 MP4 at 30 frames per second. The file is on the clipboard when you finish, ready to paste. System audio is off by default and can be enabled in settings. The microphone is not supported yet. GIFs are exported from the library, up to 60 seconds.
 
-## 先遮挡，再分享
+## Mask before you share
 
-- 要隐藏账号、证件、密码，请用实色遮挡。马赛克只是降低分辨率。
-- 自动打码（M）覆盖大陆手机号、部分身份证号、长号码、邮箱、IPv4 和带标签的字段；点框可排除，回车确认。它不能保证找全，照片、人脸、二维码、签名请手动处理。
-- 取字读的是当前画面连同你加的标注，已遮挡的内容不会被读出来；它不会自动打码。
-- 剪贴板使用 currentHostOnly。剪贴板管理器等本机程序仍可能记录内容。`~/Pictures` 若开启了云同步，截图会跟着同步。
+- To hide account numbers, IDs or passwords, use the **solid mask**. Pixelation only lowers the resolution.
+- Auto mask (M) covers mainland China mobile numbers, some Chinese ID numbers, long numbers, email addresses, IPv4 addresses and labelled fields. Click a box to exclude it, press Return to confirm. It cannot find everything: handle photos, faces, QR codes and signatures yourself.
+- Text recognition reads the current image including your annotations, so masked content is not read. It does not mask anything by itself.
+- The clipboard is written with `currentHostOnly`. Clipboard managers and other local apps may still record it. If `~/Pictures` syncs to a cloud service, so do your screenshots.
 
-## 占用
+## Resource use
 
-常驻进程只有菜单栏图标和快捷键监听，空闲约 12 MB（`phys_footprint`，macOS 26 实测）。截图、取字、录屏时另起 worker 进程，会用到几十到上百 MB，空闲 8 秒后退出并归还内存。有贴图、录屏或窗口打开时 worker 保持运行。安装包约 0.9 MB。
+The resident process holds only the menu bar icon and the shortcut listener, about 12 MB when idle (`phys_footprint`, measured on macOS 26). Capturing, recognising text and recording start a separate worker process that uses tens to hundreds of MB, then exits and returns the memory after 8 idle seconds. The worker stays while pins, a recording or a window are open. Each installer is under 2 MB.
 
-其中约一半是菜单栏图标带来的 AppKit 开销。不带图标约 6 MB，但带图标就无法低于 10 MB（最小原型实测约 11.7 MB）。
+About half of the idle memory is the AppKit cost of the menu bar icon. Without the icon it is about 6 MB, but with one it cannot go below 10 MB (a minimal prototype measured about 11.7 MB).
 
-## 滚动技巧
+## Versions and updates
 
-框住实际滚动的内容区，避开固定导航、侧栏、滚动条。慢速向下滚，每次保留半屏以上重叠。看到未拼接提示时滚回上一次位置。目前只支持纵向向下，高度上限 80000 像素。
+「关于 CaptureAnything」 (About) in the menu bar shows the version and can check for updates. It also checks once a day by default (you can turn this off) and only adds an update item to the menu, with no pop-up. Downloads are verified against the SHA-256 published by GitHub before installing, and the old version goes to the Trash.
 
-## 本地构建
+Updates are read from this repository's GitHub Releases. Because builds are ad hoc signed, you need to grant Screen Recording again after an update.
+
+To publish a version: change the version in `App/Info.plist` and the preview badge in both READMEs, commit, then push a tag with the same number (such as `v0.8.0`). `release.yml` builds both DMGs and creates the Release.
+
+## Build from source
 
 ```sh
-bash Scripts/test.sh    # 长图拼接内核
-bash Scripts/build.sh   # 编译、自检，生成两种芯片的 DMG；可加 arm64 或 x86_64 只出一种
-bash Scripts/smoke.sh   # 常驻进程内存须低于 14 MB
+bash Scripts/test.sh    # scrolling capture stitching core
+bash Scripts/build.sh   # compile, self-test and make DMGs for both chips; add arm64 or x86_64 for one
+bash Scripts/smoke.sh   # the resident process must stay under 14 MB
 ```
 
-自检只用合成画面，不读取桌面。设置 `CAPTURE_RENDER_DIR` 后运行 `CaptureWorker --self-test` 可导出界面渲染图。
+The self-test uses synthetic images only and never reads your desktop. Set `CAPTURE_RENDER_DIR` and run `CaptureWorker --self-test` to export renders of the interface.
 
-## 实机验收清单
+## Manual checks
 
-自检覆盖不到、需要授权后人工确认的部分：
+What the self-test cannot cover, to be confirmed by hand after granting permissions:
 
-1. 内屏、外接屏、全屏应用上的预框选和框选，是否有偏移。
-2. 标注里用中文输入法打字，候选框是否可见。
-3. 结束截图后焦点是否回到原应用。
-4. 录屏：时长、画质、静止画面、系统声音。
-5. 长截图、贴图、辅助功能元素识别。
+1. Window preselection and framing on the built-in display, external displays and full screen apps, with no offset.
+2. Typing annotations with a Chinese input method, with the candidate window visible.
+3. Focus returning to the previous app after a capture.
+4. Recording: length, picture quality, still frames, system audio.
+5. Scrolling capture, pins, Accessibility element detection.
 
-## 许可证
+## License
 
 [MIT](LICENSE) © 2026 Seren
