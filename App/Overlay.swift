@@ -130,7 +130,7 @@ final class OverlayView: NSView {
         if let window, levels.last.map({ abs($0.width - window.rect.width) + abs($0.height - window.rect.height) > 6 }) ?? true {
             levels.append(window.rect)
         }
-        hoverName = window?.name ?? "整个屏幕"
+        hoverName = window?.name ?? L("整个屏幕", "Full screen")
         level = min(level, max(0, levels.count - 1))
         hover = levels.isEmpty ? bounds : levels[level]
         redraw()
@@ -172,8 +172,8 @@ final class OverlayView: NSView {
         window?.invalidateCursorRects(for: self)
     }
 
-    private let idleStatus = "双击或回车复制图片 · 其他操作点按钮 · 右键重选"
-    private let textStatus = "拖过文字即复制 · 双击或回车复制图片 · 右键重选"
+    private var idleStatus: String { L("双击或回车复制图片 · 其他操作点按钮 · 右键重选", "Double-click or Return copies · Right-click reframes") }
+    private var textStatus: String { L("拖过文字即复制 · 双击或回车复制图片 · 右键重选", "Drag over text to copy it · Double-click copies image") }
 
     // MARK: 直接划选文字
 
@@ -241,7 +241,7 @@ final class OverlayView: NSView {
     private func copyPicked() {
         let text = pickedText
         if text.isEmpty { picked = nil; status = idleStatus }
-        else { status = copyText(text) ? "已复制 \(text.count) 字 · 回车关闭 · 点空白处取消" : "复制失败" }
+        else { status = copyText(text) ? L("已复制 \(text.count) 字 · 回车关闭 · 点空白处取消", "Copied \(text.count) characters · Return closes") : L("复制失败", "Copy failed") }
         refresh()
     }
 
@@ -302,10 +302,10 @@ final class OverlayView: NSView {
         var note = status
         if status == idleStatus && canvas.tool == nil {
             if selectable?.isEmpty == false { note = textStatus }
-            else if recognizing { note = "正在识别图中文字… · 回车复制图片" }
+            else if recognizing { note = L("正在识别图中文字… · 回车复制图片", "Reading text… · Return copies the image") }
         }
         if canvas.reviewing {
-            note = "将遮挡 \(canvas.candidates.count - canvas.skipped.count)/\(canvas.candidates.count) 处，点框切换，回车确认"
+            note = L("将遮挡 \(canvas.candidates.count - canvas.skipped.count)/\(canvas.candidates.count) 处，点框切换，回车确认", "Masking \(canvas.candidates.count - canvas.skipped.count)/\(canvas.candidates.count) · Click to toggle · Return confirms")
         }
         toolbar.show(tool: canvas.tool, color: colorIndex, width: widthIndex, canUndo: canvas.canUndo,
                      canRedo: canvas.canRedo, reviewing: canvas.reviewing, busy: busy, status: note)
@@ -321,10 +321,10 @@ final class OverlayView: NSView {
         case .tool(let t):
             picked = nil; anchor = nil
             canvas.tool = t
-            status = t.map { $0 == .text ? "点击输入 · 拖动移动 · 拖角缩放 · 双击改字"
-                                         : "拖动绘制 · 拖标注移动 · 拖圆点缩放 · Delete 删除" }
+            status = t.map { $0 == .text ? L("点击输入 · 拖动移动 · 拖角缩放 · 双击改字", "Click to type · Drag to move · Corners resize")
+                                         : L("拖动绘制 · 拖标注移动 · 拖圆点缩放 · Delete 删除", "Drag to draw · Drag marks to move · Dots resize") }
                 ?? idleStatus
-            if let t, t == .mask { status = "实色遮挡会盖在最上层" }
+            if let t, t == .mask { status = L("实色遮挡会盖在最上层", "Solid masks always stay on top") }
         case .color(let i): colorIndex = i; canvas.ink = palette[i]
         case .width(let i): widthIndex = i; canvas.thickness = [2, 3, 5][i]
         case .undo: canvas.step(back: true)
@@ -356,7 +356,7 @@ final class OverlayView: NSView {
     private func acceptMasks() {
         guard let canvas else { return }
         let count = canvas.candidates.count - canvas.skipped.count
-        status = "已遮挡 \(count) 处，请检查有无遗漏"
+        status = L("已遮挡 \(count) 处，请检查有无遗漏", "Masked \(count) · Check for anything missed")
         canvas.acceptMasks()
     }
 
@@ -364,7 +364,7 @@ final class OverlayView: NSView {
         guard let canvas, let frame = try? canvas.export() else { return }
         busy = true
         canvas.locked = true
-        status = "正在本机识别…"
+        status = L("正在本机识别…", "Reading on this Mac…")
         refresh()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try Privacy.candidates(frame) }
@@ -374,7 +374,7 @@ final class OverlayView: NSView {
                 canvas.locked = false
                 switch result {
                 case .success(let boxes):
-                    self.status = boxes.isEmpty ? "未发现敏感信息，请人工复核" : ""
+                    self.status = boxes.isEmpty ? L("未发现敏感信息，请人工复核", "Nothing sensitive found · Please check yourself") : ""
                     canvas.candidates = boxes
                 case .failure(let error): self.status = error.localizedDescription
                 }
@@ -655,10 +655,10 @@ final class OverlayView: NSView {
         let y = focus.minY > 30 ? focus.minY - 26 : focus.minY + 8
         chip(label, at: CGPoint(x: min(max(focus.minX + 8, 8), bounds.width - 220), y: y))
         if selection == nil {
-            let tips = "单击选中 · 拖动框选 · 空格全屏" +
-                (levels.count > 1 ? " · 滚轮切换层级" : "") +
-                (Detect.elementsAllowed ? " · Tab 窗口/元素" : "") +
-                " · C 取色 · Esc 取消"
+            let tips = L("单击选中 · 拖动框选 · 空格全屏", "Click to pick · Drag to frame · Space: full screen") +
+                (levels.count > 1 ? L(" · 滚轮切换层级", " · Scroll: level") : "") +
+                (Detect.elementsAllowed ? L(" · Tab 窗口/元素", " · Tab: window/element") : "") +
+                L(" · C 取色 · Esc 取消", " · C: copy color · Esc: cancel")
             let size = (tips as NSString).size(withAttributes: chipAttributes)
             chip(tips, at: CGPoint(x: bounds.midX - size.width/2, y: bounds.height - 56))
             if let cursor { loupe(at: cursor) }

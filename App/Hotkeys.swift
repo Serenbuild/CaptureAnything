@@ -13,11 +13,11 @@ struct Hotkey: Equatable {
 /// 全局快捷键只有前 globalCount 项，默认值要和 Agent/agent.m 里的表保持一致；
 /// 之后的项只在截图框选界面里生效，不注册到系统。
 enum Hotkeys {
-    static let actions: [(id: String, title: String, code: Int, key: String)] = [
-        ("capture", "截图", kVK_ANSI_A, "a"),
-        ("library", "打开截图库", kVK_ANSI_E, "e"),
-        ("ocr", "取字（仅框选时）", kVK_ANSI_O, "o"),
-    ]
+    static var actions: [(id: String, title: String, code: Int, key: String)] {
+        [("capture", L("截图", "Capture"), kVK_ANSI_A, "a"),
+         ("library", L("打开截图库", "Open Library"), kVK_ANSI_E, "e"),
+         ("ocr", L("取字（仅框选时）", "Read text (while framing)"), kVK_ANSI_O, "o")]
+    }
     static let globalCount = 2
 
     /// 这次按键是否就是某项配置的组合。
@@ -68,10 +68,10 @@ enum Hotkeys {
         kVK_F13: "F13", kVK_F14: "F14", kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18",
         kVK_F19: "F19", kVK_F20: "F20",
     ]
-    private static let namedKeys: [Int: String] = [
-        kVK_Space: "空格", kVK_Return: "↩", kVK_Tab: "⇥", kVK_LeftArrow: "←", kVK_RightArrow: "→",
-        kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
-    ]
+    private static var namedKeys: [Int: String] {
+        [kVK_Space: L("空格", "Space"), kVK_Return: "↩", kVK_Tab: "⇥", kVK_LeftArrow: "←", kVK_RightArrow: "→",
+         kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟"]
+    }
 
     static func label(_ hotkey: Hotkey) -> String {
         guard hotkey.code >= 0 else { return "" }
@@ -89,17 +89,17 @@ enum Hotkeys {
         if hotkey.code < 0 { return nil }
         let isFunction = functionKeys[hotkey.code] != nil
         if !isFunction && hotkey.mods & (cmdKey | optionKey | controlKey) == 0 {
-            return "请至少带上 ⌘、⌥ 或 ⌃（F1–F20 可以单独使用）"
+            return L("请至少带上 ⌘、⌥ 或 ⌃（F1–F20 可以单独使用）", "Include ⌘, ⌥ or ⌃ (F1–F20 work on their own)")
         }
         // 全局占用这些会让所有应用里的常用操作失效。
         let common = [kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_S, kVK_ANSI_Q,
                       kVK_ANSI_W, kVK_Tab, kVK_Space]
         if hotkey.mods == cmdKey && common.contains(hotkey.code) {
-            return "\(label(hotkey)) 是系统常用快捷键，请换一个"
+            return L("\(label(hotkey)) 是系统常用快捷键，请换一个", "\(label(hotkey)) is a common system shortcut. Pick another.")
         }
         if let other = actions.first(where: {
             $0.id != id && get($0.id).code == hotkey.code && get($0.id).mods == hotkey.mods
-        }) { return "\(label(hotkey)) 已经分配给「\(other.title)」" }
+        }) { return L("\(label(hotkey)) 已经分配给「\(other.title)」", "\(label(hotkey)) is already used by “\(other.title)”") }
         return nil
     }
 

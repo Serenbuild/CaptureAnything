@@ -3,7 +3,7 @@ import AppKit
 /// 左侧栏：品牌字标、视图切换、设置入口。版式与 ToDoAnything 一致。
 private final class Sidebar: NSView {
     static let width: CGFloat = 198
-    static let names = ["全部", "截图", "长图", "录屏"]
+    static var names: [String] { [L("全部", "All"), L("截图", "Screenshots"), L("长图", "Scrolling"), L("录屏", "Recordings")] }
     var selected = 0 { didSet { needsDisplay = true } }
     var settingsOpen = false { didSet { needsDisplay = true } }
     var counts = [0, 0, 0, 0] { didSet { needsDisplay = true } }
@@ -38,7 +38,7 @@ private final class Sidebar: NSView {
         Draw.viewfinder(CGRect(x: 33, y: 47, width: 13, height: 13), c.onAccent)
         Draw.text("capture", 64, 53, 15, c.text, .semibold)
         Draw.text("anything", 64 + Draw.width("capture", 15, .semibold), 53, 15, c.accent, .semibold)
-        Draw.text("工作区", 27, 94, 11, c.quiet, .semibold)
+        Draw.text(L("工作区", "Workspace"), 27, 94, 11, c.quiet, .semibold)
         for i in 0..<4 {
             let r = navRect(i), active = i == selected && !settingsOpen
             if active || r.contains(hover) { Draw.box(r, active ? c.tint : c.hover, 9) }
@@ -57,7 +57,7 @@ private final class Sidebar: NSView {
             Draw.box(CGRect(x: 32+dx-2.2, y: y-2.2, width: 4.4, height: 4.4), c.side, 2.2)
             Draw.box(CGRect(x: 32+dx-2.2, y: y-2.2, width: 4.4, height: 4.4), color, 2.2, stroke: 1.3)
         }
-        Draw.text("设置", 51, h-35.5, 13, settingsOpen ? c.accent : c.text, .semibold)
+        Draw.text(L("设置", "Settings"), 51, h-35.5, 13, settingsOpen ? c.accent : c.text, .semibold)
         Draw.text("⌘ ,", Self.width-27, h-35.5, 12, c.quiet, .medium, right: true)
     }
 
@@ -82,8 +82,8 @@ private final class Sidebar: NSView {
 
 /// 右侧页面的底板：面包屑、大标题加强调色圆点、搜索框外框和页脚。
 private final class Page: NSView {
-    var crumb = ("工作区", "全部")
-    var title = "全部"
+    var crumb = ("", "")
+    var title = ""
     var meta = ""
     var footer = ""
     var searching = true
@@ -93,8 +93,9 @@ private final class Page: NSView {
         let c = Theme.ink, w = bounds.width
         Draw.box(bounds, c.bg)
         Draw.text(crumb.0, 30, 40, 12, c.quiet, .medium)
-        Draw.text("›", 78, 39, 16, c.quiet)
-        Draw.text(crumb.1, 96, 40, 12, c.text, .medium)
+        let arrow = 30 + Draw.width(crumb.0, 12, .medium) + 12
+        Draw.text("›", arrow, 39, 16, c.quiet)
+        Draw.text(crumb.1, arrow + 18, 40, 12, c.text, .medium)
         Draw.box(CGRect(x: 0, y: 61, width: w, height: 1), c.rule)
         Draw.text(title, 30, 94, 26, c.text, .semibold)
         Draw.text(".", 31 + Draw.width(title, 26, .semibold), 94, 26, c.accent, .semibold)
@@ -161,7 +162,7 @@ private final class Cell: NSCollectionViewItem {
         card.picture = image
         card.name = item.name
         let ext = item.url.pathExtension.lowercased()
-        card.badge = item.kind == .shot ? "" : item.kind == .long ? "长图" : (ext == "gif" ? "GIF" : "录屏")
+        card.badge = item.kind == .shot ? "" : item.kind == .long ? L("长图", "Long") : (ext == "gif" ? "GIF" : L("录屏", "Video"))
         card.selected = isSelected
         card.needsDisplay = true
     }
@@ -199,9 +200,10 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     private let scroll = NSScrollView()
     private let settingsScroll = NSScrollView()
     private let search = NSTextField()
-    private let done = ThemedButton("完成", primary: true, target: nil, action: nil)
+    private let done = ThemedButton(L("完成", "Done"), primary: true, target: nil, action: nil)
     private var all = [Store.Item]()
     private(set) var shown = [Store.Item]()
+    private let languages = LanguageSwitch()
     private(set) var filter = 0
     private(set) var showingSettings = false
     private let cache = NSCache<NSURL, NSImage>()
@@ -243,7 +245,6 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
             return true
         }
 
-        search.placeholderString = "按应用名、日期或文件名搜索"
         search.isBordered = false
         search.drawsBackground = false
         search.focusRingType = .none
@@ -296,7 +297,10 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         for v: NSView in [page, sidebar, search, scroll, settingsScroll, done] { root.addSubview(v) }
         root.arrange = { [weak self] in self?.arrange() }
         window.contentView = root
+        root.addSubview(languages)
         NotificationCenter.default.addObserver(self, selector: #selector(restyle), name: Theme.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retext), name: Language.changed, object: nil)
+        retext()
         restyle()
         reload()
     }
@@ -310,8 +314,17 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         settingsScroll.frame = CGRect(x: side, y: 122, width: size.width-side, height: max(0, size.height-122))
         settings.frame = CGRect(x: 0, y: 0, width: size.width-side, height: SettingsPage.height)
         done.frame = CGRect(x: size.width-30-80, y: 78, width: 80, height: 34)
+        languages.setFrameOrigin(CGPoint(x: size.width-30-LanguageSwitch.size.width, y: 16))
         page.needsDisplay = true
         sidebar.needsDisplay = true
+    }
+
+    @objc private func retext() {
+        search.placeholderString = L("按应用名、日期或文件名搜索", "Search by app, date or file name")
+        done.title = L("完成", "Done")
+        grid.reloadData()
+        update()
+        for v: NSView in [page, sidebar, settings, done] { v.needsDisplay = true }
     }
 
     @objc private func restyle() {
@@ -385,17 +398,22 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         sidebar.selected = filter
         sidebar.settingsOpen = showingSettings
         sidebar.counts = [all.count] + (1...3).map { kind in all.filter { $0.kind.rawValue == kind }.count }
-        let name = filter == 0 ? "全部" : Sidebar.names[filter]
-        page.crumb = showingSettings ? ("偏好", "设置") : ("工作区", name)
-        page.title = showingSettings ? "设置" : name
-        page.meta = showingSettings ? "" : "\(shown.count) 项"
+        let name = filter == 0 ? L("全部", "All") : Sidebar.names[filter]
+        page.crumb = showingSettings ? (L("偏好", "Preferences"), L("设置", "Settings")) : (L("工作区", "Workspace"), name)
+        page.title = showingSettings ? L("设置", "Settings") : name
+        page.meta = showingSettings ? ""
+            : L("\(shown.count) 项", shown.count == 1 ? "1 item" : "\(shown.count) items")
         page.searching = !showingSettings
-        let labels = ["capture": "截图", "library": "截图库"]
+        let labels = ["capture": L("截图", "Capture"), "library": L("截图库", "Library")]
         let capture = Hotkeys.label(for: "capture"), own = Hotkeys.label(for: "library")
-        page.footer = (capture.isEmpty ? "从菜单栏开始截图" : "\(capture) 截图")
-            + "，框好后再选复制、取字、长图或录屏" + (own.isEmpty ? "" : "    \(own) 截图库")
+        page.footer = (capture.isEmpty ? L("从菜单栏开始截图", "Start from the menu bar") : L("\(capture) 截图", "\(capture) to capture"))
+            + L("，框好后再选复制、取字、长图或录屏", ", then copy, read text, scroll or record")
+            + (own.isEmpty ? "" : L("    \(own) 截图库", "    \(own) library"))
         let taken = Hotkeys.actions.filter { Hotkeys.failed($0.id) }.compactMap { labels[$0.id] }
-        if !taken.isEmpty { page.footer = "⚠︎ 快捷键注册失败：\(taken.joined(separator: "、"))    " + page.footer }
+        if !taken.isEmpty {
+            let names = taken.joined(separator: L("、", ", "))
+            page.footer = L("⚠︎ 快捷键注册失败：\(names)    ", "⚠︎ Shortcut unavailable: \(names)    ") + page.footer
+        }
         search.isHidden = showingSettings
         scroll.isHidden = showingSettings
         settingsScroll.isHidden = !showingSettings
@@ -439,14 +457,14 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         func add(_ title: String, _ action: Selector) {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
-        add(one?.kind == .video ? "播放" : "打开并标注", #selector(openSelected))
-        add("复制", #selector(copySelected))
-        if chosen.contains(where: { $0.kind != .video }) { add("钉在屏幕上", #selector(pinSelected)) }
-        add("在访达中显示", #selector(reveal))
-        if one != nil { add("重命名…", #selector(rename)) }
-        if let one, ["mp4", "mov"].contains(one.url.pathExtension.lowercased()) { add("导出 GIF", #selector(exportGIF)) }
+        add(one?.kind == .video ? L("播放", "Play") : L("打开并标注", "Open and Annotate"), #selector(openSelected))
+        add(L("复制", "Copy"), #selector(copySelected))
+        if chosen.contains(where: { $0.kind != .video }) { add(L("钉在屏幕上", "Pin to Screen"), #selector(pinSelected)) }
+        add(L("在访达中显示", "Show in Finder"), #selector(reveal))
+        if one != nil { add(L("重命名…", "Rename…"), #selector(rename)) }
+        if let one, ["mp4", "mov"].contains(one.url.pathExtension.lowercased()) { add(L("导出 GIF", "Export GIF"), #selector(exportGIF)) }
         menu.addItem(.separator())
-        add("移到废纸篓", #selector(trash))
+        add(L("移到废纸篓", "Move to Trash"), #selector(trash))
         return menu
     }
 
@@ -465,7 +483,7 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         } else {
             board.writeObjects(items.map { $0.url as NSURL })
         }
-        notify?("已复制 \(items.count) 项")
+        notify?(L("已复制 \(items.count) 项", "Copied: \(items.count)"))
     }
     @objc private func pinSelected() {
         for item in chosen where item.kind != .video { pin?(item.url) }
@@ -476,17 +494,17 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         guard !items.isEmpty else { return }
         for item in items { try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil) }
         reload()
-        notify?("已移到废纸篓 \(items.count) 项")
+        notify?(L("已移到废纸篓 \(items.count) 项", "Moved to Trash: \(items.count)"))
     }
     @objc private func rename() {
         guard let item = chosen.first else { return }
         let alert = NSAlert()
-        alert.messageText = "重命名"
+        alert.messageText = L("重命名", "Rename")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         field.stringValue = item.name
         alert.accessoryView = field
-        alert.addButton(withTitle: "好")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L("好", "OK"))
+        alert.addButton(withTitle: L("取消", "Cancel"))
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
             let name = field.stringValue.replacingOccurrences(of: "/", with: "-")
@@ -501,12 +519,12 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     }
     @objc private func exportGIF() {
         guard let item = chosen.first else { return }
-        notify?("正在导出 GIF…")
+        notify?(L("正在导出 GIF…", "Exporting GIF…"))
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try Store.gif(from: item.url) }
             DispatchQueue.main.async { [weak self] in
                 switch result {
-                case .success: self?.notify?("GIF 已保存")
+                case .success: self?.notify?(L("GIF 已保存", "GIF saved"))
                 case .failure(let error): self?.notify?(error.localizedDescription)
                 }
                 self?.reload()

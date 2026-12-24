@@ -72,7 +72,11 @@ enum Store {
             guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
             let kind: Kind
             switch url.pathExtension.lowercased() {
-            case "png", "jpg", "jpeg": kind = url.deletingPathExtension().lastPathComponent.contains("长图") ? .long : .shot
+            case "png", "jpg", "jpeg":
+                // 长图靠文件名里的标签认，中英文两种都要认。
+                let stem = url.deletingPathExtension().lastPathComponent
+                let long = stem.contains("长图") || stem.range(of: #" Scrolling( \d+)?$"#, options: .regularExpression) != nil
+                kind = long ? .long : .shot
             case "mp4", "mov", "gif": kind = .video
             default: continue
             }

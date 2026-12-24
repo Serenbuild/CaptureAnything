@@ -1,7 +1,7 @@
 # CaptureAnything
 
 [![macOS build](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml/badge.svg?branch=main)](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml)
-[![Preview v0.7.1](https://img.shields.io/badge/preview-v0.7.1-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
+[![Preview v0.7.1](https://img.shields.io/badge/preview-v0.8.0-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-30383c?style=flat&logo=apple&logoColor=white)
 ![Apple Silicon | Intel](https://img.shields.io/badge/arch-Apple_Silicon_%7C_Intel-456a76?style=flat)
@@ -12,14 +12,14 @@
 **English** · [简体中文](README.zh-CN.md) · [Releases](https://github.com/Serenbuild/CaptureAnything/releases) · [Report an issue](https://github.com/Serenbuild/CaptureAnything/issues)
 
 <p align="center">
-  <img src="docs/images/capture.png" width="900" alt="CaptureAnything capture view with a selected window, annotations, a masked phone number and the toolbar">
+  <img src="docs/images/capture-en.png" width="900" alt="CaptureAnything capture view with a selected window, annotations, a masked phone number and the toolbar">
   <br>
-  <sub>The capture view with annotations, rendered from sample data (interface in Simplified Chinese)</sub>
+  <sub>The capture view with annotations, rendered from sample data</sub>
 </p>
 
 Built with Swift / AppKit, ScreenCaptureKit and Vision; the resident process is written in C. No third-party runtime libraries, accounts, analytics or paid tiers. The only network access is checking for and downloading updates.
 
-> **The app's interface is currently in Simplified Chinese only.** Button and menu names below are given in English, with the on-screen Chinese label where it helps you find them.
+The interface is available in **English and Simplified Chinese**. It follows your system language at first; switch with **中文 / EN** at the top right of the library or the getting started guide, and everything, including the menu bar menu, changes at once.
 
 ## Getting started
 
@@ -29,7 +29,7 @@ The app is not notarized by Apple, so macOS blocks the first launch. On macOS 15
 
 The first launch shows a short guide that you can skip. After that the app only adds a viewfinder icon to the menu bar and opens no window. Click the icon to run the actions below, change shortcuts, replay the guide, check the version or quit. Opening the app again while it is running (Launchpad, Spotlight) shows the library.
 
-**Screen Recording permission.** In the guide, or on your first capture, click 「打开系统设置并授权」 (open System Settings and allow). The app places a small panel next to System Settings: drag its icon into the list and turn the switch on. If dragging fails, click 「自动添加到列表」 (add to the list). Accessibility permission works the same way.
+**Screen Recording permission.** In the guide, or on your first capture, click **Open System Settings**. The app places a small panel next to System Settings: drag its icon into the list and turn the switch on. If dragging fails, click **Add to the List**. Accessibility permission works the same way.
 
 Preview builds are ad hoc signed. The Intel build has not been verified on Intel hardware yet. **macOS treats every new version as a new app**: if it still reports a missing permission after you granted it, delete the old entry under Privacy & Security → Screen Recording and add it again.
 
@@ -69,9 +69,9 @@ Drag an existing annotation to move it, double-click text to edit it, hold Shift
 
 **Selecting text.** After framing, drag across text in the image to select it; it is copied when you release, with no ⌘C needed. ⌘A selects all. Return then closes and keeps the text on the clipboard; clicking empty space clears the selection. **Double-clicking a spot with no annotation** copies the image and finishes; double clicks on an annotation keep their usual behaviour (a text annotation opens for editing). Dragging outside text still moves the selection, and ⌥-drag moves it from over text. Text hidden by pixelation or a solid mask cannot be selected. Recognition runs on your Mac.
 
-**Recognise text** (「取字」). Use this to review or edit text before copying it. Frame the area and click the button (or press O or ⌥⌘O), edit in the result window, then click Copy or press ⌘↩. Tick 「下次不再弹出」 (don't show again) to copy straight away next time; you can turn the window back on in settings.
+**Recognise text** (**Text** on the toolbar). Use this to review or edit text before copying it. Frame the area and click the button (or press O or ⌥⌘O), edit in the result window, then click Copy or press ⌘↩. Tick **Don't show again** to copy straight away next time; you can turn the window back on in settings.
 
-**Scrolling capture** (「长图」). Frame the area that scrolls and click the button. Scroll down yourself with a mouse or trackpad, or click 「自动滚动」 (auto scroll, needs Accessibility permission) to have the page move down smoothly. Stop whenever you like: press Esc or Space, click, scroll yourself or move the pointer away, then continue if you want. It stops by itself at the bottom; click Done to copy the whole image.
+**Scrolling capture** (**Scroll** on the toolbar). Frame the area that scrolls and click the button. Scroll down yourself with a mouse or trackpad, or click **Auto scroll** (needs Accessibility permission) to have the page move down smoothly. Stop whenever you like: press Esc or Space, click, scroll yourself or move the pointer away, then continue if you want. It stops by itself at the bottom; click Done to copy the whole image.
 
 Sticky headers and fixed footers are kept only once. A fixed sidebar may repeat, so frame just the main content. Frame what actually scrolls and leave out scroll bars. When scrolling by hand, go slowly and keep more than half a screen of overlap; if it reports that a frame was not stitched, scroll back to the previous position. Only downward scrolling is supported, up to 80,000 pixels in height. Producing a wide image near that limit temporarily uses about 1.2 GB of memory, and some apps cannot paste an image that large; take the file from the library instead.
 
@@ -85,7 +85,7 @@ If you would rather not keep screenshots, turn off automatic saving in settings.
 
 ## Appearance
 
-The library and settings share a design with ToDoAnything and LaunchAnything, with four themes: 玫瑰轻语 (rose, default), 晴光漫野 (parasol), 月下墨影 (monochrome) and 松林清泉 (pine). The selection border follows the theme's accent colour unless you pick a preset or custom colour.
+The library and settings share a design with ToDoAnything and LaunchAnything, with four themes: Rose Whisper (default), Fields of Light, Moonlit Ink and Pine Spring. The selection border follows the theme's accent colour unless you pick a preset or custom colour.
 
 In the library, ⌘, opens settings, ⌘1–⌘4 switch between all / screenshots / scrolling captures / recordings, and ⌘F searches.
 
@@ -108,7 +108,7 @@ About half of the idle memory is the AppKit cost of the menu bar icon. Without t
 
 ## Versions and updates
 
-「关于 CaptureAnything」 (About) in the menu bar shows the version and can check for updates. It also checks once a day by default (you can turn this off) and only adds an update item to the menu, with no pop-up. Downloads are verified against the SHA-256 published by GitHub before installing, and the old version goes to the Trash.
+**About CaptureAnything** in the menu bar shows the version and can check for updates. It also checks once a day by default (you can turn this off) and only adds an update item to the menu, with no pop-up. Downloads are verified against the SHA-256 published by GitHub before installing, and the old version goes to the Trash.
 
 Updates are read from this repository's GitHub Releases. Because builds are ad hoc signed, you need to grant Screen Recording again after an update.
 

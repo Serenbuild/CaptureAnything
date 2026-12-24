@@ -2,7 +2,7 @@ import AppKit
 
 /// 引导页的示意图。框选和标注两张直接渲染真实界面，其余现场绘制，安装包里不放图片。
 enum Illustration {
-    static let size = CGSize(width: 760, height: 440)
+    static let size = CGSize(width: 800, height: 463)   // 放得下较宽的英文工具条
 
     private static func text(_ string: String, _ point: CGPoint, _ size: CGFloat,
                              _ color: NSColor = .black, bold: Bool = false) {
@@ -14,7 +14,7 @@ enum Illustration {
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
     }
 
-    private static let window = CGRect(x: 120, y: 62, width: 520, height: 270)
+    private static let window = CGRect(x: 140, y: 68, width: 520, height: 270)
 
     /// 一张假的桌面，上面放一个示例窗口。
     private static func desktop() -> CGImage? {
@@ -31,10 +31,10 @@ enum Illustration {
             fill(CGRect(x: window.minX + 12 + CGFloat(i)*18, y: window.minY + 10, width: 10, height: 10),
                  color, radius: 5)
         }
-        text("周报 · 本周进展", CGPoint(x: window.minX + 32, y: window.minY + 52), 22, bold: true)
-        text("1. 截图流程改为原地标注", CGPoint(x: window.minX + 32, y: window.minY + 100), 15)
-        text("2. 新增区域录屏与贴图", CGPoint(x: window.minX + 32, y: window.minY + 128), 15)
-        text("3. 支持自定义快捷键", CGPoint(x: window.minX + 32, y: window.minY + 156), 15)
+        text(L("周报 · 本周进展", "Weekly update"), CGPoint(x: window.minX + 32, y: window.minY + 52), 22, bold: true)
+        text(L("1. 截图流程改为原地标注", "1. Annotate where you capture"), CGPoint(x: window.minX + 32, y: window.minY + 100), 15)
+        text(L("2. 新增区域录屏与贴图", "2. Area recording and pins"), CGPoint(x: window.minX + 32, y: window.minY + 128), 15)
+        text(L("3. 支持自定义快捷键", "3. Custom shortcuts"), CGPoint(x: window.minX + 32, y: window.minY + 156), 15)
         NSGraphicsContext.restoreGraphicsState()
         return context.makeImage()
     }
@@ -43,7 +43,7 @@ enum Illustration {
         let empty = NSImage(size: size)
         guard let image = desktop() else { return empty }
         let view = OverlayView(size: size, image: image, scale: 2,
-                               windows: [Target(rect: window, name: "示例应用", pid: -1)], origin: .zero)
+                               windows: [Target(rect: window, name: L("示例应用", "Sample app"), pid: -1)], origin: .zero)
         let host = OverlayPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
                                 backing: .buffered, defer: false)
         host.isReleasedWhenClosed = false
@@ -70,7 +70,7 @@ enum Illustration {
             canvas.commit(Mark(tool: .arrow, color: .systemRed, line: 6,
                                points: [CGPoint(x: 700, y: 400), CGPoint(x: 456, y: 290)]))
             canvas.commit(Mark(tool: .text, color: .systemRed, line: 6,
-                               points: [CGPoint(x: 660, y: 410)], label: "这条重点讲"))
+                               points: [CGPoint(x: 660, y: 410)], label: L("这条重点讲", "Focus on this")))
         }
     }
 
@@ -78,7 +78,7 @@ enum Illustration {
         NSImage(size: size, flipped: true) { bounds in
             fill(bounds, NSColor(srgbRed: 0.55, green: 0.68, blue: 0.82, alpha: 1), radius: 12)
             fill(CGRect(x: 0, y: 0, width: bounds.width, height: 34), NSColor(white: 0.97, alpha: 0.95))
-            text("访达　文件　编辑　显示", CGPoint(x: 20, y: 8), 13)
+            text(L("访达　文件　编辑　显示", "Finder   File   Edit   View"), CGPoint(x: 20, y: 8), 13)
             text("9:41", CGPoint(x: 700, y: 8), 13)
             fill(CGRect(x: 556, y: 4, width: 34, height: 26), NSColor(white: 0, alpha: 0.14), radius: 6)
             let ring = NSBezierPath(ovalIn: CGRect(x: 569, y: 13, width: 8, height: 8))
@@ -98,10 +98,12 @@ enum Illustration {
                 text(Hotkeys.label(for: action.id), CGPoint(x: panel.maxX - 62, y: y), 13, .gray)
             }
             fill(CGRect(x: panel.minX + 12, y: panel.minY + 70, width: 276, height: 1), NSColor(white: 0.85, alpha: 1))
-            for (i, title) in ["设置…", "使用引导…", "关于 CaptureAnything", "退出 CaptureAnything"].enumerated() {
+            for (i, title) in [L("设置…", "Settings…"), L("使用引导…", "Getting Started…"), L("关于 CaptureAnything", "About CaptureAnything"), L("退出 CaptureAnything", "Quit CaptureAnything")].enumerated() {
                 text(title, CGPoint(x: panel.minX + 16, y: panel.minY + 80 + CGFloat(i)*28), 14)
             }
-            text("菜单栏里的取景框图标  →", CGPoint(x: 360, y: 8), 14, Theme.ink.accent, bold: true)
+            // 右端对齐到图标前面，两种语言长短不同。
+            let hint = L("菜单栏里的取景框图标  →", "The viewfinder in the menu bar  →")
+            text(hint, CGPoint(x: 546 - Draw.width(hint, 14, .semibold), y: 8), 14, Theme.ink.accent, bold: true)
             return true
         }
     }
@@ -112,8 +114,8 @@ enum Illustration {
             fill(bounds, NSColor(white: 0.9, alpha: 1), radius: 12)
             let settings = CGRect(x: 110, y: 26, width: 540, height: 250)
             fill(settings, .white, radius: 12)
-            text("系统设置 · 屏幕与系统录音", CGPoint(x: settings.minX + 24, y: settings.minY + 18), 16, bold: true)
-            for (i, name) in ["浏览器", "会议软件", "CaptureAnything"].enumerated() {
+            text(L("系统设置 · 屏幕与系统录音", "System Settings · Screen Recording"), CGPoint(x: settings.minX + 24, y: settings.minY + 18), 16, bold: true)
+            for (i, name) in [L("浏览器", "Browser"), L("会议软件", "Meetings"), "CaptureAnything"].enumerated() {
                 let row = CGRect(x: settings.minX + 24, y: settings.minY + 60 + CGFloat(i)*54, width: 492, height: 46)
                 let mine = i == 2
                 fill(row, mine ? Theme.ink.tint : NSColor(white: 0.96, alpha: 1), radius: 8)
@@ -133,7 +135,7 @@ enum Illustration {
             let arrow = Mark(tool: .arrow, color: Theme.ink.accent, line: 6,
                              points: [CGPoint(x: 380, y: 338), CGPoint(x: 380, y: 240)])
             arrow.draw()
-            text("拖上去", CGPoint(x: 396, y: 296), 15, .black, bold: true)
+            text(L("拖上去", "Drag up"), CGPoint(x: 396, y: 296), 15, .black, bold: true)
             return true
         }
     }
@@ -156,8 +158,10 @@ final class Welcome: NSObject, NSWindowDelegate {
     private let body = NSTextField(wrappingLabelWithString: "")
     private let dots = NSTextField(labelWithString: "")
     private let grant = ThemedButton("", target: nil, action: nil)
-    private let next = ThemedButton("下一步", primary: true, target: nil, action: nil)
-    private let back = ThemedButton("上一步", target: nil, action: nil)
+    private let next = ThemedButton(L("下一步", "Next"), primary: true, target: nil, action: nil)
+    private let back = ThemedButton(L("上一步", "Back"), target: nil, action: nil)
+    private let skipper = NSButton()
+    private var languageObserver: NSObjectProtocol?
     private let app: URL
     private(set) var granted = CGPreflightScreenCaptureAccess()
     var closed: (() -> Void)?
@@ -168,7 +172,6 @@ final class Welcome: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 540),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
-        window.title = "欢迎使用 CaptureAnything"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -188,10 +191,11 @@ final class Welcome: NSObject, NSWindowDelegate {
         dots.alignment = .center
         dots.textColor = Theme.ink.accent
         dots.frame = NSRect(x: 220, y: 20, width: 160, height: 18)
-        let skip = NSButton(title: "跳过引导", target: self, action: #selector(skip))
-        skip.isBordered = false
-        skip.contentTintColor = Theme.ink.quiet
-        skip.frame = NSRect(x: 22, y: 16, width: 90, height: 26)
+        skipper.target = self
+        skipper.action = #selector(skip)
+        skipper.isBordered = false
+        skipper.contentTintColor = Theme.ink.quiet
+        skipper.frame = NSRect(x: 22, y: 16, width: 90, height: 26)
         back.target = self
         back.action = #selector(previous)
         back.frame = NSRect(x: 384, y: 12, width: 90, height: 32)
@@ -199,7 +203,14 @@ final class Welcome: NSObject, NSWindowDelegate {
         next.target = self
         next.action = #selector(forward)
         next.frame = NSRect(x: 478, y: 12, width: 100, height: 32)
-        for v: NSView in [picture, heading, body, grant, dots, skip, back, next] { root.addSubview(v) }
+        let languages = LanguageSwitch()
+        languages.setFrameOrigin(NSPoint(x: 600 - 30 - LanguageSwitch.size.width, y: 58))
+        for v: NSView in [picture, heading, body, grant, dots, skipper, back, next, languages] { root.addSubview(v) }
+        languageObserver = NotificationCenter.default.addObserver(forName: Language.changed, object: nil, queue: nil) {
+            [weak self] _ in
+            guard let self else { return }
+            self.go(self.page)
+        }
         go(startAt ?? Self.store.integer(forKey: "onboardingStep"))
     }
 
@@ -227,37 +238,40 @@ final class Welcome: NSObject, NSWindowDelegate {
     func go(_ index: Int) {
         page = min(max(index, 0), Self.pageCount - 1)
         Self.store.set(page, forKey: "onboardingStep")
+        window.title = L("欢迎使用 CaptureAnything", "Welcome to CaptureAnything")
+        skipper.title = L("跳过引导", "Skip Guide")
+        back.title = L("上一步", "Back")
         let capture = Hotkeys.label(for: "capture")
-        let trigger = capture.isEmpty ? "菜单里的「截图」" : capture
+        let trigger = capture.isEmpty ? L("菜单里的「截图」", "Capture in the menu") : capture
         let content: (NSImage, String, String)
         switch page {
         case 0:
-            content = (Illustration.menu(), "它待在菜单栏里",
-                       "平时没有窗口。点右上角的取景框图标，或按快捷键开始。\n截图、识别和保存都在这台 Mac 上完成。")
+            content = (Illustration.menu(), L("它待在菜单栏里", "It lives in the menu bar"),
+                       L("平时没有窗口。点右上角的取景框图标，或按快捷键开始。\n截图、识别和保存都在这台 Mac 上完成。", "There's usually no window. Click the viewfinder icon at the top right, or press a shortcut.\nCapturing, reading text and saving all happen on this Mac."))
         case Self.permissionPage:
-            content = (Illustration.permission(app: app), granted ? "屏幕录制权限已开启" : "允许录制屏幕",
-                       Self.temporary(app) ? "请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。"
-                       : granted ? "可以继续了。"
-                       : "系统要求授权后才能截图。点下面的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。")
+            content = (Illustration.permission(app: app), granted ? L("屏幕录制权限已开启", "Screen Recording is allowed") : L("允许录制屏幕", "Allow screen recording"),
+                       Self.temporary(app) ? L("请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。", "First drag the app into Applications and open it from there, then allow access.")
+                       : granted ? L("可以继续了。", "You can continue.")
+                       : L("系统要求授权后才能截图。点下面的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。", "macOS needs your permission before any capture. The button opens System Settings with an icon beside it: drag that into the list and turn it on."))
         case 2:
-            content = (Illustration.hover(), "指向哪里，就框住哪里",
-                       "按 \(trigger) 后，指针下的窗口会自动高亮：单击选中。\n也可以按住拖动自定义范围，或按空格截整个屏幕。")
+            content = (Illustration.hover(), L("指向哪里，就框住哪里", "Point, and it's framed"),
+                       L("按 \(trigger) 后，指针下的窗口会自动高亮：单击选中。\n也可以按住拖动自定义范围，或按空格截整个屏幕。", "Press \(trigger) and the window under the pointer lights up: click to pick it.\nOr drag your own area, or press Space for the whole screen."))
         case 3:
-            content = (Illustration.annotate(), "框好以后，再决定做什么",
-                       "图里的文字拖过即复制，双击或回车复制图片。长图、录屏、钉住、另存点按钮。\n数字键 1–9 切换标注工具，Esc 放弃。")
+            content = (Illustration.annotate(), L("框好以后，再决定做什么", "Frame first, decide after"),
+                       L("图里的文字拖过即复制，双击或回车复制图片。长图、录屏、钉住、另存点按钮。\n数字键 1–9 切换标注工具，Esc 放弃。", "Drag over text to copy it; double-click or Return copies the image. Scroll, record, pin and save are buttons.\nKeys 1–9 pick a tool; Esc discards."))
         default:
             let key = Hotkeys.label(for: "library")
-            content = (Illustration.menu(), "可以开始了",
-                       "只需要记住 \(trigger)。\(key.isEmpty ? "" : "截图库是 \(key)。")\n快捷键、外观和框选颜色可在菜单的「设置…」里修改，这份引导也能再次打开。")
+            content = (Illustration.menu(), L("可以开始了", "You're ready"),
+                       L("只需要记住 \(trigger)。\(key.isEmpty ? "" : "截图库是 \(key)。")\n快捷键、外观和框选颜色可在菜单的「设置…」里修改，这份引导也能再次打开。", "All you need is \(trigger). \(key.isEmpty ? "" : "\(key) opens the library.")\nChange shortcuts, theme and border color under Settings in the menu, where this guide is too."))
         }
         picture.image = content.0
         heading.stringValue = content.1
         body.stringValue = content.2
         grant.isHidden = page != Self.permissionPage || Self.temporary(app)
-        grant.title = granted ? "✓ 已授权" : "打开系统设置并授权"
+        grant.title = granted ? L("✓ 已授权", "✓ Allowed") : L("打开系统设置并授权", "Open System Settings")
         grant.isEnabled = !granted
         back.isHidden = page == 0
-        next.title = page == Self.pageCount - 1 ? "开始使用" : "下一步"
+        next.title = page == Self.pageCount - 1 ? L("开始使用", "Get Started") : L("下一步", "Next")
         dots.stringValue = (0..<Self.pageCount).map { $0 == page ? "●" : "○" }.joined(separator: " ")
     }
 

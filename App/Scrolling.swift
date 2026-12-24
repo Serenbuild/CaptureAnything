@@ -145,7 +145,7 @@ final class Scrolling: NSObject {
         caption.textColor = .white
         caption.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         caption.lineBreakMode = .byTruncatingTail
-        caption.stringValue = "正在准备…"
+        caption.stringValue = L("正在准备…", "Getting ready…")
         bar.addSubview(caption)
         func place(_ button: NSButton, _ title: String, _ action: Selector, _ x: CGFloat, _ width: CGFloat) {
             button.title = title
@@ -155,10 +155,10 @@ final class Scrolling: NSObject {
             button.frame = NSRect(x: x, y: 7, width: width, height: 32)
             bar.addSubview(button)
         }
-        place(autoButton, "自动滚动", #selector(toggleAuto), 272, 96)
-        place(NSButton(), "取消", #selector(discard), 372, 62)
-        place(NSButton(), "编辑", #selector(finishAndEdit), 436, 62)
-        place(NSButton(), "完成", #selector(finish), 500, 74)
+        place(autoButton, L("自动滚动", "Auto scroll"), #selector(toggleAuto), 272, 96)
+        place(NSButton(), L("取消", "Cancel"), #selector(discard), 372, 62)
+        place(NSButton(), L("编辑", "Edit"), #selector(finishAndEdit), 436, 62)
+        place(NSButton(), L("完成", "Done"), #selector(finish), 500, 74)
     }
 
     func start() {
@@ -182,7 +182,7 @@ final class Scrolling: NSObject {
                 self.stitcher = joiner
                 self.rows = joiner.rows
                 self.lastGood = Date()
-                self.say("向下滚动，或点「自动滚动」")
+                self.say(L("向下滚动，或点「自动滚动」", "Scroll down, or click Auto scroll"))
                 if self.stopping { self.deliver() } else { self.schedule() }
             } catch {
                 self.close(.failure(error))
@@ -194,7 +194,7 @@ final class Scrolling: NSObject {
         if auto { interrupt(); return }
         guard permitted() else {
             suspended = true
-            say("自动滚动需要辅助功能权限", warning: true)
+            say(L("自动滚动需要辅助功能权限", "Auto scroll needs Accessibility"), warning: true)
             needsPermission?()
             return
         }
@@ -210,12 +210,12 @@ final class Scrolling: NSObject {
         lastGood = Date()
         lastGain = Date()
         lastTick = ProcessInfo.processInfo.systemUptime
-        autoButton.title = "暂停"
+        autoButton.title = L("暂停", "Pause")
         // 滚动事件发给指针下的窗口，所以先把指针放到选区中间。
         let bounds = CGDisplayBounds(screen.displayID)
         movePointer(CGPoint(x: bounds.minX + area.midX, y: bounds.minY + area.midY))
         arm(true)
-        say("滚动中 · Esc 或空格暂停")
+        say(L("滚动中 · Esc 或空格暂停", "Scrolling · Esc or Space pauses"))
         // 按屏幕节奏小步滚动，看起来是连续的。
         let timer = Timer(timeInterval: 1.0/60, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(timer, forMode: .common)
@@ -225,7 +225,7 @@ final class Scrolling: NSObject {
 
     /// 使用者叫停。
     func interrupt() {
-        if auto { pauseAuto("已暂停 · \(rows) px") }
+        if auto { pauseAuto(L("已暂停 · \(rows) px", "Paused · \(rows) px")) }
     }
 
     private func tick() {
@@ -233,7 +233,7 @@ final class Scrolling: NSObject {
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = min(now - lastTick, 0.05)
         lastTick = now
-        if pointerAway { pauseAuto("指针移开了，已暂停", warning: true); return }
+        if pointerAway { pauseAuto(L("指针移开了，已暂停", "Paused · Pointer moved away"), warning: true); return }
         // 连续对不上时原地等一等，别越滚越远。
         if failures >= 2 { return }
         carry += speed * CGFloat(elapsed)
@@ -248,14 +248,14 @@ final class Scrolling: NSObject {
     func resume(granted: Bool) {
         suspended = false
         lastGood = Date()
-        say(granted ? "权限已开启，再点「自动滚动」" : "向下滚动即可")
+        say(granted ? L("权限已开启，再点「自动滚动」", "Allowed · Click Auto scroll again") : L("向下滚动即可", "Just scroll down"))
         if !busy { sample() }
     }
 
     private func pauseAuto(_ text: String, warning: Bool = false) {
         let wasRunning = auto
         stopTicking()
-        if wasRunning { autoButton.title = "继续" }
+        if wasRunning { autoButton.title = L("继续", "Resume") }
         say(text, warning: warning)
     }
 
@@ -284,7 +284,7 @@ final class Scrolling: NSObject {
     private func sample() {
         guard !closed, !busy, accepting, !suspended, let grab, let stitcher else { return }
         if !auto && Date().timeIntervalSince(lastGood) > 120 {
-            halt("两分钟没有新内容，已停止采集")
+            halt(L("两分钟没有新内容，已停止采集", "Stopped · Nothing new for 2 min"))
             return
         }
         busy = true
@@ -301,7 +301,7 @@ final class Scrolling: NSObject {
                 })
             } catch {
                 self.busy = false
-                if !self.closed { self.halt("采集失败，已保留上次结果") }
+                if !self.closed { self.halt(L("采集失败，已保留上次结果", "Capture failed · Result kept")) }
             }
         }
     }
@@ -317,16 +317,16 @@ final class Scrolling: NSObject {
             anchor = position
             lastGood = Date()
             lastGain = Date()
-            say(auto ? "滚动中 · Esc 暂停 · \(total) px" : "已拼接 \(total) px · 继续向下")
+            say(auto ? L("滚动中 · Esc 暂停 · \(total) px", "Scrolling · Esc pauses · \(total) px") : L("已拼接 \(total) px · 继续向下", "Stitched \(total) px · Keep going"))
         case 0:
             failures = 0
             // 一直在滚、画面却不再变化，就是到底了。
             if auto && Date().timeIntervalSince(lastGain) > 1.8 && posted - anchor > 200 {
                 reachedBottom = true
-                pauseAuto("已到底部 · \(total) px，点完成")
+                pauseAuto(L("已到底部 · \(total) px，点完成", "Bottom · \(total) px · Click Done"))
             }
-        case -2: halt("已达高度上限，请点完成"); return
-        case -4: halt("画面尺寸变化，已停止采集"); return
+        case -2: halt(L("已达高度上限，请点完成", "Height limit reached · Click Done")); return
+        case -4: halt(L("画面尺寸变化，已停止采集", "Stopped · The size changed")); return
         default:
             if auto {
                 if status == -3 { lastGain = Date() }       // 正在滚过已经采过的部分
@@ -335,7 +335,7 @@ final class Scrolling: NSObject {
                     if failures >= 6 { recover() }
                 }
             } else {
-                say(status == -3 ? "请向下滚回刚才的位置" : "没接上，往回滚一点再慢些", warning: true)
+                say(status == -3 ? L("请向下滚回刚才的位置", "Scroll back to where you were") : L("没接上，往回滚一点再慢些", "Gap · Scroll back, then go slower"), warning: true)
             }
         }
         if stopping { deliver() } else { schedule() }
@@ -344,7 +344,7 @@ final class Scrolling: NSObject {
     /// 先退回最后一次对上的位置、放慢再试；还不行就交给使用者。
     private func recover() {
         guard !rolledBack else {
-            pauseAuto("这里接不上，请往回滚一点", warning: true)
+            pauseAuto(L("这里接不上，请往回滚一点", "Can't join here · Scroll back a bit"), warning: true)
             return
         }
         rolledBack = true

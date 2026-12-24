@@ -14,10 +14,10 @@ enum Skin: String, CaseIterable {
     case rose, parasol, monochrome, pine
     var title: String {
         switch self {
-        case .rose: return "玫瑰轻语"
-        case .parasol: return "晴光漫野"
-        case .monochrome: return "月下墨影"
-        case .pine: return "松林清泉"
+        case .rose: return L("玫瑰轻语", "Rose Whisper")
+        case .parasol: return L("晴光漫野", "Fields of Light")
+        case .monochrome: return L("月下墨影", "Moonlit Ink")
+        case .pine: return L("松林清泉", "Pine Spring")
         }
     }
     var ink: Ink {
@@ -65,9 +65,10 @@ enum Theme {
     static var ink: Ink { skin.ink }
 
     /// 框选边框的预设色；nil 表示跟随皮肤强调色。
-    static let framePresets: [(name: String, color: Int)] = [
-        ("薄荷", 0x00c7be), ("红", 0xff3b30), ("橙", 0xff9500), ("绿", 0x34c759), ("蓝", 0x007aff), ("紫", 0xaf52de),
-    ]
+    static var framePresets: [(name: String, color: Int)] {
+        [(L("薄荷", "Mint"), 0x00c7be), (L("红", "Red"), 0xff3b30), (L("橙", "Orange"), 0xff9500),
+         (L("绿", "Green"), 0x34c759), (L("蓝", "Blue"), 0x007aff), (L("紫", "Purple"), 0xaf52de)]
+    }
     static var frameChoice: Int? {
         get { store.object(forKey: "frameColor") as? Int }
         set {

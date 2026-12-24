@@ -617,7 +617,7 @@ func checkScrolling() throws {
     precondition(session.auto && armed, "auto scroll starts and the stop keys are live")
     wait("first rows") { session.rows > height + 60 }
     session.interrupt()
-    precondition(!session.auto && !armed && session.autoButton.title == "继续", "can be stopped at any moment")
+    precondition(!session.auto && !armed && session.autoButton.title == L("继续", "Resume"), "can be stopped at any moment")
     let held = offset
     RunLoop.current.run(until: Date().addingTimeInterval(0.3))
     precondition(offset == held, "nothing moves once stopped")
@@ -945,4 +945,43 @@ func checkDoubleClick() throws {
     double(spot)
     precondition(result == nil && view.canvas!.marks.isEmpty, "reviewing masks")
     print("PASS: double click inside the selection finishes the capture")
+}
+
+// 中英切换：打开着的窗口立即换文字，文件名标签两种写法都认，顺带渲染其余界面。
+func checkLanguage() throws {
+    let before = Language.forced
+    defer { Language.forced = before }
+    Language.forced = true
+    let about = About(), library = Library(), welcome = Welcome(app: URL(fileURLWithPath: "/Applications/X.app"), startAt: 0)
+    precondition(about.window.title.hasPrefix("关于") && welcome.window.title.hasPrefix("欢迎"), "Chinese titles")
+    Language.chinese = false
+    precondition(about.window.title == "About CaptureAnything" && welcome.window.title == "Welcome to CaptureAnything",
+                 "open windows switch at once")
+    precondition(Hotkeys.actions[0].title == "Capture" && Skin.rose.title == "Rose Whisper", "computed titles")
+    precondition(Hotkeys.label(Hotkey(code: 49, mods: 0, key: " ")) == "Space", "key names")
+
+    let root = Store.root
+    Store.root = FileManager.default.temporaryDirectory.appendingPathComponent("capture-lang-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: Store.root); Store.root = root }
+    for tag in ["长图", "Scrolling", "", "Edited"] { _ = try Store.save(Data([0]), app: "Safari", tag: tag) }
+    let long = Store.list().filter { $0.kind == .long }.count
+    precondition(long == 2, "both long screenshot tags are recognised: \(long)")
+
+    if let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"] {
+        let screen = NSScreen.main!, image = bitmap(1200, 800)!.makeImage()!
+        let editor = Editor(image, scale: 2, screen: screen)
+        for (name, window) in [("about", about.window), ("editor", editor.window)] {
+            guard let view = window.contentView else { continue }
+            view.layoutSubtreeIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])!
+                .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        }
+        editor.window.close()
+    }
+    library.window.close(); welcome.window.close(); about.window.close()
+    Language.chinese = true
+    precondition(Hotkeys.actions[0].title == "截图", "and back")
+    print("PASS: Chinese and English, switched live")
 }

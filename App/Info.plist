@@ -7,11 +7,12 @@
 <key>CFBundleIdentifier</key><string>com.serenbuild.CaptureAnything</string>
 <key>CFBundleExecutable</key><string>CaptureAnything</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>13</string>
-<key>CFBundleShortVersionString</key><string>0.7.1</string>
+<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>0.8.0</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSScreenCaptureUsageDescription</key><string>仅在你启动截图、长截图或录屏时读取屏幕内容，识别和保存都在本机完成。</string>
+<key>NSScreenCaptureUsageDescription</key><string>仅在你启动截图、长截图或录屏时读取屏幕内容，识别和保存都在本机完成。 / Reads the screen only when you start a capture or recording; everything stays on this Mac.</string>
 </dict></plist>

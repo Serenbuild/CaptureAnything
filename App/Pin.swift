@@ -164,9 +164,9 @@ final class Pin: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        for (title, action) in [("复制图片", #selector(copyImage)), ("识别文字", #selector(readText)),
-                                ("另存为…", #selector(saveImage)), ("原始大小", #selector(reset)),
-                                ("关闭", #selector(closeOne)), ("关闭全部贴图", #selector(closeEvery))] {
+        for (title, action) in [(L("复制图片", "Copy Image"), #selector(copyImage)), (L("识别文字", "Read Text"), #selector(readText)),
+                                (L("另存为…", "Save As…"), #selector(saveImage)), (L("原始大小", "Actual Size"), #selector(reset)),
+                                (L("关闭", "Close"), #selector(closeOne)), (L("关闭全部贴图", "Close All Pins"), #selector(closeEvery))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
         return menu

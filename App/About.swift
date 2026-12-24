@@ -5,7 +5,10 @@ final class About: NSObject, NSWindowDelegate {
     let window: NSWindow
     let version = NSTextField(labelWithString: "")
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let action = ThemedButton("检查更新", primary: true, target: nil, action: nil)
+    private let action = ThemedButton("", primary: true, target: nil, action: nil)
+    private let intro = NSTextField(wrappingLabelWithString: "")
+    private let home = NSButton()
+    private var languageObserver: NSObjectProtocol?
     private let automatic = NSButton()
     private var release: Release?
     private(set) var busy = false
@@ -17,7 +20,6 @@ final class About: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init()
-        window.title = "关于 CaptureAnything"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -30,25 +32,17 @@ final class About: NSObject, NSWindowDelegate {
         name.font = .systemFont(ofSize: 20, weight: .semibold)
         name.alignment = .center
         name.frame = NSRect(x: 20, y: 274, width: 380, height: 26)
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
-        version.stringValue = "版本 \(Updater.current)（构建 \(build)）"
         version.textColor = Theme.ink.quiet
         version.alignment = .center
         version.isSelectable = true
         version.frame = NSRect(x: 20, y: 250, width: 380, height: 18)
-        let intro = NSTextField(wrappingLabelWithString:
-            "Mac 上的截图、取字、长图和录屏工具。识别、标注和保存都在本机完成，" +
-            "没有账号和埋点。只有检查与下载更新时访问 GitHub。")
         intro.alignment = .center
         intro.frame = NSRect(x: 32, y: 180, width: 356, height: 56)
 
         automatic.setButtonType(.switch)
-        automatic.title = "自动检查更新（每天一次）"
         automatic.state = Updater.automatic ? .on : .off
         automatic.target = self
         automatic.action = #selector(toggle)
-        automatic.sizeToFit()
-        automatic.setFrameOrigin(NSPoint(x: 210 - automatic.frame.width/2, y: 140))
 
         status.font = .systemFont(ofSize: 12)
         status.textColor = Theme.ink.quiet
@@ -58,12 +52,32 @@ final class About: NSObject, NSWindowDelegate {
         action.target = self
         action.action = #selector(press)
         action.frame = NSRect(x: 140, y: 42, width: 140, height: 32)
-        let home = NSButton(title: "项目主页", target: self, action: #selector(openHome))
+        home.target = self
+        home.action = #selector(openHome)
         home.isBordered = false
         home.contentTintColor = Theme.ink.accent
-        home.frame = NSRect(x: 160, y: 12, width: 100, height: 20)
+        home.frame = NSRect(x: 150, y: 12, width: 120, height: 20)
 
         for v: NSView in [icon, name, version, intro, automatic, status, action, home] { root.addSubview(v) }
+        languageObserver = NotificationCenter.default.addObserver(forName: Language.changed, object: nil, queue: nil) {
+            [weak self] _ in self?.retext()
+        }
+        retext()
+    }
+
+    private func retext() {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
+        window.title = L("关于 CaptureAnything", "About CaptureAnything")
+        version.stringValue = L("版本 \(Updater.current)（构建 \(build)）", "Version \(Updater.current) (build \(build))")
+        intro.stringValue = L("Mac 上的截图、取字、长图和录屏工具。识别、标注和保存都在本机完成，没有账号和埋点。只有检查与下载更新时访问 GitHub。",
+                              "Screenshots, text recognition, scrolling captures and recording. Everything stays on this Mac: no account, no analytics. GitHub is contacted only for updates.")
+        automatic.title = L("自动检查更新（每天一次）", "Check for updates daily")
+        automatic.sizeToFit()
+        automatic.setFrameOrigin(NSPoint(x: 210 - automatic.frame.width/2, y: 140))
+        home.title = L("项目主页", "Project Page")
+        action.title = release.map { L("下载并安装 \($0.version)", "Install \($0.version)") }
+            ?? L("检查更新", "Check for Updates")
+        if !busy { status.stringValue = "" }
     }
 
     func show() {
@@ -85,16 +99,16 @@ final class About: NSObject, NSWindowDelegate {
         guard !busy else { return }
         busy = true
         action.isEnabled = false
-        status.stringValue = "正在检查…"
+        status.stringValue = L("正在检查…", "Checking…")
         Task { @MainActor in
             defer { self.busy = false; self.action.isEnabled = true }
             do {
                 if let release = try await Updater.check() {
                     self.release = release
-                    self.action.title = "下载并安装 \(release.version)"
+                    self.action.title = L("下载并安装 \(release.version)", "Install \(release.version)")
                     self.action.frame = NSRect(x: 110, y: 42, width: 200, height: 32)
-                    self.status.stringValue = "发现新版本。安装后应用会自动重开，系统可能要求重新授权屏幕录制。"
-                } else { self.status.stringValue = "已经是最新版本。" }
+                    self.status.stringValue = L("发现新版本。安装后应用会自动重开，系统可能要求重新授权屏幕录制。", "Update available. The app reopens afterwards; macOS may ask for Screen Recording again.")
+                } else { self.status.stringValue = L("已经是最新版本。", "You're up to date.") }
             } catch { self.status.stringValue = error.localizedDescription }
         }
     }
@@ -108,12 +122,12 @@ final class About: NSObject, NSWindowDelegate {
         }
         busy = true
         action.isEnabled = false
-        status.stringValue = "正在下载…"
+        status.stringValue = L("正在下载…", "Downloading…")
         Task { @MainActor in
             do {
                 let dmg = try await Updater.download(release)
                 defer { try? FileManager.default.removeItem(at: dmg) }
-                self.status.stringValue = "正在安装…"
+                self.status.stringValue = L("正在安装…", "Installing…")
                 try await Task.detached { try Updater.install(dmg, over: target, version: release.version) }.value
                 self.installed?(target)
             } catch {

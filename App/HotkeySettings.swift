@@ -14,7 +14,7 @@ final class HotkeyRecorder: NSObject {
     func record(_ index: Int) {
         stop()
         recording = index
-        message = "Esc 取消 · Delete 停用这个快捷键"
+        message = L("Esc 取消 · Delete 停用这个快捷键", "Esc cancels · Delete turns this shortcut off")
         // 录入期间让常驻进程放开现有快捷键，否则按下的组合会直接触发功能。
         Hotkeys.post(Hotkeys.suspendNotice)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

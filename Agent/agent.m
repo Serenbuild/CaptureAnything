@@ -20,11 +20,19 @@ static unsigned conflicts = 0;
 static EventHotKeyRef registered[8];
 
 /* 默认快捷键要和 App/Hotkeys.swift 保持一致。 */
-static const struct { const char *command; UInt32 key; const char *letter; const char *title; } keys[] = {
-    { "capture", kVK_ANSI_A, "a", "截图" },
-    { "library", kVK_ANSI_E, "e", "截图库…" },
+static const struct { const char *command; UInt32 key; const char *letter; const char *title; const char *english; } keys[] = {
+    { "capture", kVK_ANSI_A, "a", "截图", "Capture" },
+    { "library", kVK_ANSI_E, "e", "截图库…", "Library…" },
 };
 #define KEY_COUNT (sizeof keys / sizeof keys[0])
+
+/* 界面语言和 App/Language.swift 读同一个键，没选过时跟随系统。 */
+static BOOL chinese(void) {
+    id chosen = [NSUserDefaults.standardUserDefaults objectForKey:@"chinese"];
+    if (chosen) return [chosen boolValue];
+    return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
+}
+static NSString *L(NSString *zh, NSString *en) { return chinese() ? zh : en; }
 
 static int spawn_worker(void) {
     int fds[2];
@@ -176,8 +184,8 @@ static void report_idle(void) {
         NSString *letter;
         current_key(i, &code, &mods, &letter);
         BOOL taken = (conflicts >> i) & 1;
-        NSString *title = @(keys[i].title);
-        if (taken) title = [title stringByAppendingString:@"（快捷键被占用）"];
+        NSString *title = L(@(keys[i].title), @(keys[i].english));
+        if (taken) title = [title stringByAppendingString:L(@"（快捷键被占用）", @" (shortcut taken)")];
         NSMenuItem *entry = [self add:title command:@(keys[i].command) to:menu];
         if (code >= 0 && !taken) {
             entry.keyEquivalent = letter;
@@ -190,13 +198,13 @@ static void report_idle(void) {
         }
     }
     [menu addItem:NSMenuItem.separatorItem];
-    [self add:@"设置…" command:@"settings" to:menu];
-    [self add:@"使用引导…" command:@"welcome" to:menu];
+    [self add:L(@"设置…", @"Settings…") command:@"settings" to:menu];
+    [self add:L(@"使用引导…", @"Getting Started…") command:@"welcome" to:menu];
     [menu addItem:NSMenuItem.separatorItem];
     self.update = [self add:@"" command:@"about" to:menu];
     [self showUpdate];
-    [self add:@"关于 CaptureAnything" command:@"about" to:menu];
-    [menu addItemWithTitle:@"退出 CaptureAnything" action:@selector(terminate:) keyEquivalent:@""];
+    [self add:L(@"关于 CaptureAnything", @"About CaptureAnything") command:@"about" to:menu];
+    [menu addItemWithTitle:L(@"退出 CaptureAnything", @"Quit CaptureAnything") action:@selector(terminate:) keyEquivalent:@""];
     self.item.menu = menu;
 }
 
@@ -206,7 +214,7 @@ static void report_idle(void) {
     NSString *mine = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     BOOL newer = version && mine && [version compare:mine options:NSNumericSearch] == NSOrderedDescending;
     self.update.hidden = !newer;
-    if (newer) self.update.title = [NSString stringWithFormat:@"更新到 %@…", version];
+    if (newer) self.update.title = [NSString stringWithFormat:L(@"更新到 %@…", @"Update to %@…"), version];
 }
 
 - (void)reload:(NSNotification *)notification {
@@ -255,8 +263,10 @@ static void report_idle(void) {
         { @"com.serenbuild.CaptureAnything.hotkeys.reload", @selector(reload:) },
         { @"com.serenbuild.CaptureAnything.hotkeys.suspend", @selector(suspend:) },
         { @"com.serenbuild.CaptureAnything.update", @selector(updateFound:) },
+        /* 换语言就重建菜单。 */
+        { @"com.serenbuild.CaptureAnything.language", @selector(reload:) },
     };
-    for (int i = 0; i < 3; i++)
+    for (size_t i = 0; i < sizeof observed / sizeof observed[0]; i++)
         [center addObserver:self selector:observed[i].action name:observed[i].name object:nil
          suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
     if (self.measuring) {

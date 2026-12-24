@@ -3,7 +3,7 @@ import AppKit
 enum Tool: Int, CaseIterable {
     case rectangle, oval, arrow, pen, highlight, text, number, pixelate, mask
     var title: String {
-        ["矩形", "椭圆", "箭头", "画笔", "高亮", "文字", "序号", "马赛克", "实色遮挡"][rawValue]
+        [L("矩形", "Rectangle"), L("椭圆", "Oval"), L("箭头", "Arrow"), L("画笔", "Pen"), L("高亮", "Highlighter"), L("文字", "Text"), L("序号", "Number"), L("马赛克", "Pixelate"), L("实色遮挡", "Solid mask")][rawValue]
     }
     var symbol: String {
         ["rectangle","circle","arrow.up.right","pencil.tip","highlighter","t.square",
@@ -12,7 +12,9 @@ enum Tool: Int, CaseIterable {
 }
 
 let palette: [NSColor] = [.systemRed, .systemOrange, .systemGreen, .systemBlue, .black, .white]
-let paletteNames = ["红色", "橙色", "绿色", "蓝色", "黑色", "白色"]
+var paletteNames: [String] {
+    [L("红色", "Red"), L("橙色", "Orange"), L("绿色", "Green"), L("蓝色", "Blue"), L("黑色", "Black"), L("白色", "White")]
+}
 
 func box(_ a: CGPoint, _ b: CGPoint) -> CGRect {
     CGRect(x: min(a.x,b.x), y: min(a.y,b.y), width: abs(a.x-b.x), height: abs(a.y-b.y))
@@ -415,7 +417,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
-    private static let placeholder = "输入文字，回车确认"
+    private static var placeholder: String { L("输入文字，回车确认", "Type, then press Return") }
 
     private func restyle(_ input: NSTextField, _ mark: Mark) {
         let font = NSFont.systemFont(ofSize: mark.line * 6 * zoom, weight: .semibold)

@@ -8,12 +8,12 @@ enum CaptureError: LocalizedError {
     case screen, size, bitmap, text, recording, gifLength
     var errorDescription: String? {
         switch self {
-        case .screen: return "找不到所选显示器，请重新框选。"
-        case .size: return "长截图选区至少 96 × 128 像素，最多 1600 万像素。请调整选区。"
-        case .bitmap: return "无法生成图像，请缩小选区后重试。"
-        case .text: return "没有识别到文字，剪贴板保持不变。"
-        case .recording: return "录屏没有生成可用文件，请重试。"
-        case .gifLength: return "GIF 只支持 60 秒以内的录屏。"
+        case .screen: return L("找不到所选显示器，请重新框选。", "That display is gone. Please frame the area again.")
+        case .size: return L("长截图选区至少 96 × 128 像素，最多 1600 万像素。请调整选区。", "A scrolling capture needs at least 96 × 128 pixels and at most 16 million. Adjust the selection.")
+        case .bitmap: return L("无法生成图像，请缩小选区后重试。", "Couldn't create the image. Try a smaller area.")
+        case .text: return L("没有识别到文字，剪贴板保持不变。", "No text found. The clipboard is unchanged.")
+        case .recording: return L("录屏没有生成可用文件，请重试。", "The recording produced no usable file. Please try again.")
+        case .gifLength: return L("GIF 只支持 60 秒以内的录屏。", "GIF export is limited to recordings of 60 seconds.")
         }
     }
 }

@@ -13,10 +13,10 @@ enum UpdateError: LocalizedError {
     case unavailable, digest, package, location
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "读取不到发布信息。发布页未公开，或还没有发布过版本。"
-        case .digest: return "下载的安装包校验不通过，已丢弃。"
-        case .package: return "安装包内容不符合预期，没有替换现有版本。"
-        case .location: return "当前位置无法自动替换。请先把应用放进「应用程序」，或手动下载安装。"
+        case .unavailable: return L("读取不到发布信息。发布页未公开，或还没有发布过版本。", "Couldn't read the release information. The releases page is private or empty.")
+        case .digest: return L("下载的安装包校验不通过，已丢弃。", "The download failed verification and was discarded.")
+        case .package: return L("安装包内容不符合预期，没有替换现有版本。", "The installer contents were unexpected, so nothing was replaced.")
+        case .location: return L("当前位置无法自动替换。请先把应用放进「应用程序」，或手动下载安装。", "The app can't be replaced here. Move it to Applications, or download it yourself.")
         }
     }
 }

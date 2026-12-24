@@ -19,7 +19,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var finished = false
     private let hud: NSPanel
     private let guide: NSPanel
-    private let clock = NSTextField(labelWithString: "正在开始…")
+    private let clock = NSTextField(labelWithString: L("正在开始…", "Starting…"))
     private var timer: Timer?
     private var since = Date()
     private var stopRequested = false
@@ -62,7 +62,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         clock.textColor = .white
         clock.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         bar.addSubview(clock)
-        let stop = button("停止", self, #selector(finish))
+        let stop = button(L("停止", "Stop"), self, #selector(finish))
         stop.frame = NSRect(x: 142, y: 4, width: 70, height: 32)
         bar.addSubview(stop)
     }
@@ -124,7 +124,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func tick() {
         let seconds = Int(Date().timeIntervalSince(since))
-        clock.stringValue = String(format: "● %02d:%02d  录制中", seconds/60, seconds%60)
+        clock.stringValue = String(format: L("● %02d:%02d  录制中", "● %02d:%02d  REC"), seconds/60, seconds%60)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -155,7 +155,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let stream else { return }   // 还没启动完，启动后立即停止。
         self.stream = nil
         timer?.invalidate()
-        clock.stringValue = "正在保存…"
+        clock.stringValue = L("正在保存…", "Saving…")
         Task { @MainActor in
             try? await stream.stopCapture()
             self.queue.async { self.flush() }

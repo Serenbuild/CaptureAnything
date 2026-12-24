@@ -61,7 +61,7 @@ final class SettingsPage: NSView {
             do {
                 if loginEnabled { try SMAppService.mainApp.unregister() }
                 else { try SMAppService.mainApp.register() }
-            } catch { notify?("设置失败：请先把应用放进「应用程序」。\(error.localizedDescription)") }
+            } catch { notify?(L("设置失败：请先把应用放进「应用程序」。\(error.localizedDescription)", "That failed. Move the app to Applications first. \(error.localizedDescription)")) }
         case "screen":
             if CGPreflightScreenCaptureAccess() { openPrivacy(Permission.screen.pane) } else { permission?(.screen) }
         case "ax":
@@ -104,13 +104,13 @@ final class SettingsPage: NSView {
             Draw.box(rect, ink.rule, 13, stroke: 1)
         }
 
-        header("外观", 14, "切换后立即生效")
+        header(L("外观", "Appearance"), 14, L("切换后立即生效", "Applies immediately"))
         let tile = (w - 30) / 4
         for (i, skin) in Skin.allCases.enumerated() {
             skinCard(skin, CGRect(x: x + CGFloat(i)*(tile + 10), y: 32, width: tile, height: 112), ink)
         }
 
-        header("框选边框颜色", 172, "截图时的选区外框、控制点和贴图描边")
+        header(L("框选边框颜色", "Selection Border Color"), 172, L("截图时的选区外框、控制点和贴图描边", "Selection outline, handles and pin borders"))
         let frames = CGRect(x: x, y: 190, width: w, height: 70)
         card(frames)
         var fx = frames.minX + 18
@@ -126,20 +126,20 @@ final class SettingsPage: NSView {
             fx += 50
         }
         let choice = Theme.frameChoice
-        swatch("frame:auto", ink.accent, "跟随外观", choice == nil)
+        swatch("frame:auto", ink.accent, L("跟随外观", "Theme"), choice == nil)
         fx += 10
         for preset in Theme.framePresets {
             swatch("frame:\(preset.color)", rgb(preset.color), preset.name, choice == preset.color)
         }
         let custom = choice != nil && !Theme.framePresets.contains { $0.color == choice }
-        swatch("frame:custom", custom ? Theme.frameColor : ink.soft, "自定义…", custom)
+        swatch("frame:custom", custom ? Theme.frameColor : ink.soft, L("自定义…", "Custom…"), custom)
         let preview = CGRect(x: frames.maxX - 86, y: frames.minY + 16, width: 64, height: 38)
         if preview.minX > fx + 4 {
             Draw.box(preview, NSColor.black.withAlphaComponent(0.3), 0, stroke: 4)
             Draw.box(preview, Theme.frameColor, 0, stroke: 2)
         }
 
-        header("快捷键", 288, "点右侧按钮后按下新的组合")
+        header(L("快捷键", "Shortcuts"), 288, L("点右侧按钮后按下新的组合", "Click a button, then press the new keys"))
         let keys = CGRect(x: x, y: 306, width: w, height: Self.keysHeight)
         card(keys)
         for (i, action) in Hotkeys.actions.enumerated() {
@@ -150,7 +150,7 @@ final class SettingsPage: NSView {
             let active = recorder.recording == i
             let label = Hotkeys.label(for: action.id)
             let failed = Hotkeys.failed(action.id)
-            let text = active ? "按下新的快捷键…" : label.isEmpty ? "未设置" : (failed ? "⚠︎ " : "") + label
+            let text = active ? L("按下新的快捷键…", "Press new keys…") : label.isEmpty ? L("未设置", "Not set") : (failed ? "⚠︎ " : "") + label
             Draw.box(pill, active || hover == "key:\(i)" ? ink.tint : ink.bg, 9)
             Draw.box(pill, active ? ink.accent : ink.rule, 9, stroke: active ? 1.6 : 1)
             let tw = Draw.width(text, 13, .semibold)
@@ -159,11 +159,11 @@ final class SettingsPage: NSView {
             hits.append(("key:\(i)", pill))
         }
         let failed = Hotkeys.actions.filter { Hotkeys.failed($0.id) }.map(\.title)
-        let note = recorder.message ?? (failed.isEmpty ? "系统自带的快捷键（如 ⇧⌘4）需先在系统设置里关闭才能录到。"
-                                        : "注册失败：\(failed.joined(separator: "、"))，请换一个组合。")
+        let note = recorder.message ?? (failed.isEmpty ? L("系统自带的快捷键（如 ⇧⌘4）需先在系统设置里关闭才能录到。", "To use a macOS shortcut such as ⇧⌘4, first turn it off in System Settings.")
+                                        : L("注册失败：\(failed.joined(separator: "、"))，请换一个组合。", "Unavailable: \(failed.joined(separator: ", ")). Try another combination."))
         let below = keys.maxY
         Draw.text(note, x, below + 20, 11, recorder.message != nil || !failed.isEmpty ? ink.accent : ink.quiet, width: w - 90)
-        let reset = "恢复默认", rw = Draw.width(reset, 12, .semibold)
+        let reset = L("恢复默认", "Restore Defaults"), rw = Draw.width(reset, 12, .semibold)
         Draw.text(reset, x + w, below + 20, 12, ink.accent, .semibold, right: true)
         hits.append(("keys-reset", CGRect(x: x + w - rw - 8, y: below + 6, width: rw + 16, height: 28)))
 
@@ -177,32 +177,32 @@ final class SettingsPage: NSView {
             return r
         }
 
-        header("通用", below + 50)
+        header(L("通用", "General"), below + 50)
         let general = CGRect(x: x, y: below + 68, width: w, height: 220)
         card(general)
         let toggles: [(String, String, String, Bool)] = [
-            ("autoSave", "自动保存截图", "完成、另存和贴图时存入截图库", Prefs.autoSave),
-            ("textWindow", "取字后弹出结果窗口", "关闭后识别完直接复制到剪贴板", Prefs.textWindow),
-            ("audio", "录屏包含系统声音", "默认关闭", Prefs.systemAudio),
-            ("login", "开机时启动", "启动后只显示菜单栏图标", loginEnabled),
-            ("autoUpdate", "自动检查更新", "每天一次，只访问 GitHub", Updater.automatic),
+            ("autoSave", L("自动保存截图", "Auto-save captures"), L("完成、另存和贴图时存入截图库", "Saved on finish, save or pin"), Prefs.autoSave),
+            ("textWindow", L("取字后弹出结果窗口", "Show text window"), L("关闭后识别完直接复制到剪贴板", "Off: copy straight to the clipboard"), Prefs.textWindow),
+            ("audio", L("录屏包含系统声音", "Record system audio"), L("默认关闭", "Off by default"), Prefs.systemAudio),
+            ("login", L("开机时启动", "Open at login"), L("启动后只显示菜单栏图标", "Only the menu bar icon appears"), loginEnabled),
+            ("autoUpdate", L("自动检查更新", "Check for updates"), L("每天一次，只访问 GitHub", "Once a day; contacts only GitHub"), Updater.automatic),
         ]
         for (i, item) in toggles.enumerated() {
             let r = row(general, i, item.0, item.1, item.2)
             Draw.toggle(CGRect(x: r.maxX - 56, y: r.midY - 11, width: 38, height: 22), on: item.3, ink)
         }
 
-        header("权限与其他", general.maxY + 28)
+        header(L("权限与其他", "Permissions and More"), general.maxY + 28)
         let other = CGRect(x: x, y: general.maxY + 46, width: w, height: 264)
         card(other)
         let screen = CGPreflightScreenCaptureAccess(), ax = Detect.elementsAllowed
         let actions: [(String, String, String, String)] = [
-            ("screen", "屏幕录制权限", "截图和录屏必需", screen ? "✓ 已开启" : "去授权 ›"),
-            ("ax", "识别界面元素", "需要辅助功能权限，可框到窗口里的内容块", ax ? "✓ 已开启" : "去授权 ›"),
-            ("folder", "截图文件夹", "按月份存放的普通图片文件", "打开 ›"),
-            ("guide", "使用引导", "重新看一遍上手步骤", "查看 ›"),
-            ("about", "关于 CaptureAnything", "版本 \(Updater.current) · 检查更新", "查看 ›"),
-            ("quit", "退出 CaptureAnything", "快捷键和菜单栏图标一起关闭", "退出"),
+            ("screen", L("屏幕录制权限", "Screen Recording"), L("截图和录屏必需", "Required for captures and recordings"), screen ? L("✓ 已开启", "✓ Allowed") : L("去授权 ›", "Allow ›")),
+            ("ax", L("识别界面元素", "Detect UI elements"), L("需要辅助功能权限，可框到窗口里的内容块", "Pick parts of windows (Accessibility)"), ax ? L("✓ 已开启", "✓ Allowed") : L("去授权 ›", "Allow ›")),
+            ("folder", L("截图文件夹", "Captures folder"), L("按月份存放的普通图片文件", "Ordinary image files, filed by month"), L("打开 ›", "Open ›")),
+            ("guide", L("使用引导", "Getting started"), L("重新看一遍上手步骤", "Walk through the basics again"), L("查看 ›", "View ›")),
+            ("about", L("关于 CaptureAnything", "About CaptureAnything"), L("版本 \(Updater.current) · 检查更新", "Version \(Updater.current) · Check for updates"), L("查看 ›", "View ›")),
+            ("quit", L("退出 CaptureAnything", "Quit CaptureAnything"), L("快捷键和菜单栏图标一起关闭", "Removes shortcuts and menu bar icon"), L("退出", "Quit")),
         ]
         for (i, item) in actions.enumerated() {
             let r = row(other, i, item.0, item.1, item.2)
@@ -231,7 +231,11 @@ final class SettingsPage: NSView {
             Draw.box(CGRect(x: split+8, y: y+4, width: 4, height: 4), k.accent, 2)
             Draw.box(CGRect(x: split+16, y: y+5, width: inner.width*0.29, height: 2), k.quiet, 1)
         }
-        Draw.text(skin.title, a+3, r.maxY-21, 13, ink.text, .medium, width: inner.width - 22)
+        // 英文皮肤名更长，窗口窄时缩一点字号，不截断。
+        let room = inner.width - (active ? 22 : 3)
+        var points: CGFloat = 13
+        while points > 10 && Draw.width(skin.title, points, .medium) > room { points -= 0.5 }
+        Draw.text(skin.title, a+3, r.maxY-21, points, ink.text, .medium, width: room)
         if active { Draw.check(CGPoint(x: r.maxX-21, y: r.maxY-21), ink.accent) }
         hits.append(("skin:\(skin.rawValue)", r))
     }

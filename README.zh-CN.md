@@ -1,7 +1,7 @@
 # CaptureAnything
 
 [![macOS build](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml/badge.svg?branch=main)](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml)
-[![Preview v0.7.1](https://img.shields.io/badge/preview-v0.7.1-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
+[![Preview v0.7.1](https://img.shields.io/badge/preview-v0.8.0-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-30383c?style=flat&logo=apple&logoColor=white)
 ![Apple Silicon | Intel](https://img.shields.io/badge/arch-Apple_Silicon_%7C_Intel-456a76?style=flat)
@@ -18,6 +18,8 @@
 </p>
 
 Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运行库，无账号、埋点或会员开关。唯一的联网是检查和下载更新。
+
+界面支持**中文和英文**。首次使用跟随系统语言；在截图库或使用引导的右上角用「中文 / EN」切换，立即生效，菜单栏菜单也一起换。
 
 ## 上手
 

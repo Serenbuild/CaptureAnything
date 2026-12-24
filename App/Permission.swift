@@ -4,7 +4,7 @@ import ApplicationServices
 enum Permission {
     case screen, accessibility
 
-    var title: String { self == .screen ? "屏幕录制" : "辅助功能" }
+    var title: String { self == .screen ? L("屏幕录制", "Screen Recording") : L("辅助功能", "Accessibility") }
     var pane: String { self == .screen ? "Privacy_ScreenCapture" : "Privacy_Accessibility" }
     var service: String { self == .screen ? "ScreenCapture" : "Accessibility" }
     var probeFlag: String { self == .screen ? "--probe-screen" : "--probe-accessibility" }
@@ -54,7 +54,7 @@ final class DragIcon: NSView, NSDraggingSource {
         self.app = app
         icon = NSWorkspace.shared.icon(forFile: app.path)
         super.init(frame: frame)
-        setAccessibilityLabel("拖动 CaptureAnything 到授权列表")
+        setAccessibilityLabel(L("拖动 CaptureAnything 到授权列表", "Drag CaptureAnything into the permission list"))
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -73,7 +73,7 @@ final class DragIcon: NSView, NSDraggingSource {
         icon.draw(in: iconRect)
         ("CaptureAnything" as NSString).draw(at: CGPoint(x: 66, y: bounds.midY + 1), withAttributes: [
             .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: ink.text])
-        ("按住我，拖进系统设置的列表里" as NSString).draw(at: CGPoint(x: 66, y: bounds.midY - 18), withAttributes: [
+        (L("按住我，拖进系统设置的列表里", "Drag me into the list in System Settings") as NSString).draw(at: CGPoint(x: 66, y: bounds.midY - 18), withAttributes: [
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: ink.quiet])
     }
 
@@ -107,23 +107,23 @@ final class PermissionGuide: NSObject {
                              backing: .buffered, defer: false)
         drag = DragIcon(app: app, frame: CGRect(x: 14, y: 76, width: 392, height: 60))
         super.init()
-        panel.title = "授权\(permission.title)"
+        panel.title = L("授权\(permission.title)", "Allow \(permission.title)")
         Theme.style(panel)
         panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let root = panel.contentView!
-        let hint = NSTextField(labelWithString: "① 拖动图标到上方列表　② 打开它右侧的开关")
+        let hint = NSTextField(labelWithString: L("① 拖动图标到上方列表　② 打开它右侧的开关", "① Drag the icon into the list   ② Turn it on"))
         hint.font = .systemFont(ofSize: 12)
         hint.frame = CGRect(x: 16, y: 144, width: 390, height: 17)
         status.font = .systemFont(ofSize: 11)
         status.textColor = Theme.ink.quiet
         status.frame = CGRect(x: 16, y: 40, width: 390, height: 30)
-        status.stringValue = "列表里已经有 CaptureAnything 时，直接打开开关即可。系统若要求重开应用，请照做。"
-        let add = ThemedButton("自动添加到列表", target: self, action: #selector(register))
+        status.stringValue = L("列表里已经有 CaptureAnything 时，直接打开开关即可。系统若要求重开应用，请照做。", "Already listed? Just turn it on. Reopen the app if macOS asks.")
+        let add = ThemedButton(L("自动添加到列表", "Add to the List"), target: self, action: #selector(register))
         add.frame = CGRect(x: 12, y: 8, width: 140, height: 26)
-        let clear = ThemedButton("开关已开仍无效？清除旧记录", target: self, action: #selector(reset))
+        let clear = ThemedButton(L("开关已开仍无效？清除旧记录", "Not working? Reset entry"), target: self, action: #selector(reset))
         clear.frame = CGRect(x: 196, y: 8, width: 212, height: 26)
         for v: NSView in [hint, drag, status, add, clear] { root.addSubview(v) }
         NotificationCenter.default.addObserver(self, selector: #selector(willClose),
@@ -186,11 +186,11 @@ final class PermissionGuide: NSObject {
 
     @objc private func register() {
         permission.register()
-        status.stringValue = "已请求系统把 CaptureAnything 列出来，请在列表里打开它的开关。"
+        status.stringValue = L("已请求系统把 CaptureAnything 列出来，请在列表里打开它的开关。", "Asked macOS to list CaptureAnything. Turn its switch on.")
     }
     @objc private func reset() {
         permission.reset()
-        status.stringValue = "旧记录已清除，请重新把图标拖进列表。"
+        status.stringValue = L("旧记录已清除，请重新把图标拖进列表。", "Old entry cleared. Drag the icon into the list again.")
     }
     @objc private func willClose() { finish(false) }
 

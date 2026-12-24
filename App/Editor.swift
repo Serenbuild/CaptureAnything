@@ -106,13 +106,13 @@ final class Editor: NSObject, NSWindowDelegate {
         tools.selectedSegment = 0
         colors.addItems(withTitles: paletteNames)
         colors.target = self; colors.action = #selector(setTool)
-        widths.addItems(withTitles: ["细","中","粗"])
+        widths.addItems(withTitles: [L("细", "Thin"),L("中", "Medium"),L("粗", "Thick")])
         widths.selectItem(at: 1)
         widths.target = self; widths.action = #selector(setTool)
-        back = button("撤销", self, #selector(undoOne))
-        forward = button("重做", self, #selector(redoOne))
-        redact = button("自动打码",self,#selector(autoCover))
-        redact.toolTip = "本地识别敏感信息，逐项确认后实色遮挡"
+        back = button(L("撤销", "Undo"), self, #selector(undoOne))
+        forward = button(L("重做", "Redo"), self, #selector(redoOne))
+        redact = button(L("自动打码", "Auto Mask"),self,#selector(autoCover))
+        redact.toolTip = L("本地识别敏感信息，逐项确认后实色遮挡", "Find sensitive text on this Mac, review it, then cover it with solid masks")
         let top = NSStackView(views: [tools, colors, widths, back!, forward!, redact!])
         top.orientation = .horizontal
         top.spacing = 8
@@ -125,14 +125,14 @@ final class Editor: NSObject, NSWindowDelegate {
         status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        reader = button("识别文字", self, #selector(ocr))
-        reader.toolTip = "识别当前画面，检查后复制 ⌘T"
-        saveButton = button("存为 PNG",self,#selector(save))
+        reader = button(L("识别文字", "Read Text"), self, #selector(ocr))
+        reader.toolTip = L("识别当前画面，检查后复制 ⌘T", "Read this image, review, then copy ⌘T")
+        saveButton = button(L("存为 PNG", "Save PNG"),self,#selector(save))
         saveButton.toolTip = "⌘S"
-        copyButton = button("复制图片",self,#selector(copyImage))
+        copyButton = button(L("复制图片", "Copy Image"),self,#selector(copyImage))
         copyButton.keyEquivalent = "\r"
-        let bottom = NSStackView(views: [button("−",self,#selector(smaller)),button("适宽",self,#selector(reset)),
-            button("＋",self,#selector(bigger)), status, reader!, button("钉在屏幕上",self,#selector(pinImage)), saveButton!, copyButton!])
+        let bottom = NSStackView(views: [button("−",self,#selector(smaller)),button(L("适宽", "Fit"),self,#selector(reset)),
+            button("＋",self,#selector(bigger)), status, reader!, button(L("钉在屏幕上", "Pin"),self,#selector(pinImage)), saveButton!, copyButton!])
         bottom.orientation = .horizontal
         bottom.spacing = 8
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -170,15 +170,15 @@ final class Editor: NSObject, NSWindowDelegate {
         colors.isEnabled = available
         widths.isEnabled = available
         redact.isEnabled = !reading
-        redact.title = canvas.reviewing ? "确认打码" : "自动打码"
+        redact.title = canvas.reviewing ? L("确认打码", "Confirm Mask") : L("自动打码", "Auto Mask")
         back.isEnabled = available && canvas.canUndo
         forward.isEnabled = available && canvas.canRedo
         if canvas.reviewing {
-            status.stringValue = "将遮挡 \(canvas.candidates.count-canvas.skipped.count)/\(canvas.candidates.count) 处，点击框可切换"
+            status.stringValue = L("将遮挡 \(canvas.candidates.count-canvas.skipped.count)/\(canvas.candidates.count) 处，点击框可切换", "Masking \(canvas.candidates.count-canvas.skipped.count)/\(canvas.candidates.count) · Click a box to toggle")
             return
         }
-        if reading { status.stringValue = "正在本机识别…"; return }
-        status.stringValue = "\(Int((canvas.zoom*100).rounded()))%   ·   \(canvas.tool?.title ?? "")   ·   \(canvas.marks.count) 处标注"
+        if reading { status.stringValue = L("正在本机识别…", "Reading on this Mac…"); return }
+        status.stringValue = L("\(Int((canvas.zoom*100).rounded()))%   ·   \(canvas.tool?.title ?? "")   ·   \(canvas.marks.count) 处标注", "\(Int((canvas.zoom*100).rounded()))%   ·   \(canvas.tool?.title ?? "")   ·   \(canvas.marks.count) marks")
     }
     @objc func setTool() {
         canvas.tool = Tool(rawValue: tools.selectedSegment) ?? .rectangle
@@ -199,7 +199,7 @@ final class Editor: NSObject, NSWindowDelegate {
         if canvas.reviewing {
             let count = canvas.candidates.count - canvas.skipped.count
             canvas.acceptMasks()
-            status.stringValue = "已遮挡 \(count) 处，请检查有无遗漏"
+            status.stringValue = L("已遮挡 \(count) 处，请检查有无遗漏", "Masked \(count) · Check for anything missed")
             return
         }
         do {
@@ -217,7 +217,7 @@ final class Editor: NSObject, NSWindowDelegate {
                     switch result {
                     case .success(let boxes):
                         guard let first = boxes.first else {
-                            self.status.stringValue = "未发现候选，请人工复核"
+                            self.status.stringValue = L("未发现候选，请人工复核", "No candidates · Please check yourself")
                             return
                         }
                         self.canvas.candidates = boxes
@@ -234,9 +234,9 @@ final class Editor: NSObject, NSWindowDelegate {
         guard !reading, !canvas.reviewing else { NSSound.beep(); return }
         do {
             let bytes = try png(canvas.export())
-            guard copyLocal(bytes, type: .png) else { status.stringValue = "无法写入剪贴板"; return }
+            guard copyLocal(bytes, type: .png) else { status.stringValue = L("无法写入剪贴板", "Couldn't write to the clipboard"); return }
             output?(bytes)
-            notice = "图片已复制"
+            notice = L("图片已复制", "Image copied")
             window.close()
         } catch { status.stringValue = error.localizedDescription }
     }
@@ -253,7 +253,7 @@ final class Editor: NSObject, NSWindowDelegate {
                 let data = try png(self.canvas.export())
                 try data.write(to: url, options: .atomic)
                 copyLocal(data, type: .png)
-                self.status.stringValue = "已保存 PNG 并复制"
+                self.status.stringValue = L("已保存 PNG 并复制", "PNG saved and copied")
             } catch { NSAlert(error: error).beginSheetModal(for: self.window) }
         }
     }
@@ -287,8 +287,8 @@ final class Editor: NSObject, NSWindowDelegate {
     }
     func review(_ text: String) {
         let alert = NSAlert()
-        alert.messageText = "识别结果"
-        alert.informativeText = "可直接修改。选中部分文字后按 ⌘C 仅复制选区。"
+        alert.messageText = L("识别结果", "Recognized Text")
+        alert.informativeText = L("可直接修改。选中部分文字后按 ⌘C 仅复制选区。", "Editable. Select part of it and press ⌘C to copy just that.")
         let area = NSScrollView(frame: NSRect(x: 0,y: 0,width: 445,height: 232))
         area.hasVerticalScroller = true
         area.borderType = .bezelBorder
@@ -304,12 +304,12 @@ final class Editor: NSObject, NSWindowDelegate {
         field.string = text
         area.documentView = field
         alert.accessoryView = area
-        alert.addButton(withTitle: "复制全部")
-        alert.addButton(withTitle: "返回")
+        alert.addButton(withTitle: L("复制全部", "Copy All"))
+        alert.addButton(withTitle: L("返回", "Back"))
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertFirstButtonReturn {
-                self?.status.stringValue = copyText(field.string) ? "文字已复制" : "未复制文字"
+                self?.status.stringValue = copyText(field.string) ? L("文字已复制", "Text copied") : L("未复制文字", "Text not copied")
             }
         }
     }

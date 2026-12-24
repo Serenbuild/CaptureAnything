@@ -113,24 +113,24 @@ final class Toolbar: NSView {
             addSubview(line)
             x += 8
         }
-        add(ToolButton(.tool(nil), symbol: "cursorarrow", hint: "移动选区和标注  V"))
+        add(ToolButton(.tool(nil), symbol: "cursorarrow", hint: L("移动选区和标注  V", "Move selection and marks  V")))
         for t in Tool.allCases {
             add(ToolButton(.tool(t), symbol: t.symbol, hint: "\(t.title)  \(t.rawValue+1)"))
         }
         gap()
-        add(ToolButton(.undo, symbol: "arrow.uturn.backward", hint: "撤销  ⌘Z"))
-        add(ToolButton(.redo, symbol: "arrow.uturn.forward", hint: "重做  ⇧⌘Z"))
+        add(ToolButton(.undo, symbol: "arrow.uturn.backward", hint: L("撤销  ⌘Z", "Undo  ⌘Z")))
+        add(ToolButton(.redo, symbol: "arrow.uturn.forward", hint: L("重做  ⇧⌘Z", "Redo  ⇧⌘Z")))
         gap()
-        add(ToolButton(.mask, symbol: "eye.slash", hint: "自动打码  M"))
+        add(ToolButton(.mask, symbol: "eye.slash", hint: L("自动打码  M", "Auto mask  M")))
         add(ToolButton(.ocr, symbol: "text.viewfinder",
-                       hint: "识别文字  " + (textKey.isEmpty ? "O" : "O 或 \(textKey)"), caption: "取字"))
-        add(ToolButton(.scroll, symbol: "arrow.up.and.down.text.horizontal", hint: "滚动长截图  L", caption: "长图"))
-        add(ToolButton(.record, symbol: "record.circle", hint: "录制此区域  R", caption: "录屏"))
-        add(ToolButton(.pin, symbol: "pin", hint: "钉在屏幕上  P"))
-        add(ToolButton(.save, symbol: "square.and.arrow.down", hint: "另存为  ⌘S"))
+                       hint: L("识别文字  ", "Read text  ") + (textKey.isEmpty ? "O" : L("O 或 \(textKey)", "O or \(textKey)")), caption: L("取字", "Text")))
+        add(ToolButton(.scroll, symbol: "arrow.up.and.down.text.horizontal", hint: L("滚动长截图  L", "Scrolling capture  L"), caption: L("长图", "Scroll")))
+        add(ToolButton(.record, symbol: "record.circle", hint: L("录制此区域  R", "Record this area  R"), caption: L("录屏", "Record")))
+        add(ToolButton(.pin, symbol: "pin", hint: L("钉在屏幕上  P", "Pin to screen  P")))
+        add(ToolButton(.save, symbol: "square.and.arrow.down", hint: L("另存为  ⌘S", "Save as  ⌘S")))
         gap()
-        add(ToolButton(.close, symbol: "xmark", hint: "放弃  Esc"))
-        add(ToolButton(.confirm, symbol: "checkmark", hint: "复制并完成  回车 / 双击"))
+        add(ToolButton(.close, symbol: "xmark", hint: L("放弃  Esc", "Discard  Esc")))
+        add(ToolButton(.confirm, symbol: "checkmark", hint: L("复制并完成  回车 / 双击", "Copy and finish  Return / double-click")))
         for b in buttons { addSubview(b) }
 
         var sx: CGFloat = 8
@@ -143,7 +143,7 @@ final class Toolbar: NSView {
         }
         sx += 10
         for (i, size) in [CGFloat(4), 7, 11].enumerated() {
-            let b = ToolButton(.width(i), symbol: "", hint: ["细", "中", "粗"][i] + "（滚轮也可调）", side: 24)
+            let b = ToolButton(.width(i), symbol: "", hint: [L("细", "Thin"), L("中", "Medium"), L("粗", "Thick")][i] + L("（滚轮也可调）", " (scroll to change)"), side: 24)
             b.dot = size
             b.setFrameOrigin(CGPoint(x: sx, y: 39))
             sx += 25
@@ -179,7 +179,7 @@ final class Toolbar: NSView {
                 b.enabled = !busy
                 b.symbol = reviewing ? "checkmark.shield" : "eye.slash"
                 b.active = reviewing
-                b.hint = reviewing ? "确认打码  M / 回车" : "自动打码  M"
+                b.hint = reviewing ? L("确认打码  M / 回车", "Confirm mask  M / Return") : L("自动打码  M", "Auto mask  M")
             case .close: b.enabled = true
             default: b.enabled = !busy && !reviewing
             }

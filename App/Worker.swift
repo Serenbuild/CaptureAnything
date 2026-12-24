@@ -32,6 +32,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
+        NotificationCenter.default.addObserver(self, selector: #selector(installMenu), name: Language.changed, object: nil)
         let args = CommandLine.arguments
         if args.contains("--agent") {
             fromAgent = true
@@ -43,14 +44,14 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     // 没有菜单栏，但文本框里的 ⌘C ⌘V 等仍依赖主菜单。
-    private func installMenu() {
+    @objc private func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
         appItem.submenu = NSMenu()
         main.addItem(appItem)
         let edit = NSMenuItem()
-        let commands = NSMenu(title: "编辑")
-        for (name,key,sel) in [("全选","a","selectAll:"),("复制","c","copy:"),("粘贴","v","paste:"),("剪切","x","cut:"),("撤销","z","undo:")] {
+        let commands = NSMenu(title: L("编辑", "Edit"))
+        for (name,key,sel) in [(L("全选", "Select All"),"a","selectAll:"),(L("复制", "Copy"),"c","copy:"),(L("粘贴", "Paste"),"v","paste:"),(L("剪切", "Cut"),"x","cut:"),(L("撤销", "Undo"),"z","undo:")] {
             commands.addItem(withTitle: name, action: NSSelectorFromString(sel), keyEquivalent: key)
         }
         edit.submenu = commands
@@ -118,7 +119,7 @@ final class App: NSObject, NSApplicationDelegate {
         default: break
         }
         guard command == "capture" else { return }
-        if scrolling != nil { notify("请先完成或取消滚动截屏"); return }
+        if scrolling != nil { notify(L("请先完成或取消滚动截屏", "Finish or cancel the scrolling capture first")); return }
         start()
     }
 
@@ -166,7 +167,7 @@ final class App: NSObject, NSApplicationDelegate {
             } catch {
                 if self.stalePermission {
                     // 授权刚生效，换一个新进程就好。
-                    self.notify("授权已生效，请再按一次快捷键")
+                    self.notify(L("授权已生效，请再按一次快捷键", "Permission granted. Press the shortcut again."))
                     DispatchQueue.main.asyncAfter(deadline: .now()+1.9) { NSApp.terminate(nil) }
                 } else { self.notify(error.localizedDescription) }
             }
@@ -261,10 +262,10 @@ final class App: NSObject, NSApplicationDelegate {
                 switch result {
                 case .success(let data):
                     if copyLocal(data, type: .png) { then?() }
-                    else { self.notify("无法写入剪贴板") }
+                    else { self.notify(L("无法写入剪贴板", "Couldn't write to the clipboard")) }
                     if Prefs.autoSave {
                         do { try Store.save(data, app: app, tag: tag); self.library?.reload() }
-                        catch { self.notify("已复制，但存入截图库失败：\(error.localizedDescription)") }
+                        catch { self.notify(L("已复制，但存入截图库失败：\(error.localizedDescription)", "Copied, but not saved to the library: \(error.localizedDescription)")) }
                     }
                 case .failure(let error): self.notify(error.localizedDescription)
                 }
@@ -283,7 +284,7 @@ final class App: NSObject, NSApplicationDelegate {
                 else {
                     let preview = text.replacingOccurrences(of: "\n", with: " ")
                     let head = preview.count > 28 ? String(preview.prefix(28)) + "…" : preview
-                    self.notify(copyText(text) ? "已复制 \(text.count) 字：\(head)" : "复制失败")
+                    self.notify(copyText(text) ? L("已复制 \(text.count) 字：\(head)", "Copied \(text.count) characters: \(head)") : L("复制失败", "Copy failed"))
                 }
             case .failure(let error):
                 self.notify(error.localizedDescription)
@@ -298,7 +299,7 @@ final class App: NSObject, NSApplicationDelegate {
         if textResult == nil {
             let window = TextResult()
             textReturn = previous
-            window.copied = { [weak self] count in self?.notify("已复制 \(count) 字") }
+            window.copied = { [weak self] count in self?.notify(L("已复制 \(count) 字", "Copied \(count) characters")) }
             window.closed = { [weak self] in
                 guard let self else { return }
                 self.textResult = nil
@@ -359,7 +360,7 @@ final class App: NSObject, NSApplicationDelegate {
             for p in self?.pins ?? [] { p.close() }
         }
         pin.copy = { [weak self] image in
-            if let data = try? png(image), copyLocal(data, type: .png) { self?.notify("图片已复制") }
+            if let data = try? png(image), copyLocal(data, type: .png) { self?.notify(L("图片已复制", "Image copied")) }
         }
         pin.read = { [weak self] in self?.readText($0) }
         pin.save = { [weak self] in self?.saveAs($0, app: "") }
@@ -377,9 +378,9 @@ final class App: NSObject, NSApplicationDelegate {
                 if edit { self.open(final, app: app, screen: screen) }
                 else {
                     // 几万像素的长图要压缩几秒，复制好了再说「已复制」。
-                    if final.height > 15000 { self.notify("正在生成长图…") }
-                    self.deliver(final, app: app, tag: "长图") { [weak self] in
-                        self?.notify("长图已复制 · \(final.width) × \(final.height)")
+                    if final.height > 15000 { self.notify(L("正在生成长图…", "Creating the long image…")) }
+                    self.deliver(final, app: app, tag: L("长图", "Scrolling")) { [weak self] in
+                        self?.notify(L("长图已复制 · \(final.width) × \(final.height)", "Long image copied · \(final.width) × \(final.height)"))
                     }
                 }
             case .failure(let error): self.notify(error.localizedDescription)
@@ -392,9 +393,9 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func startRecording(_ screen: NSScreen, _ area: CGRect, app: String) {
-        if recorder != nil { notify("已经在录制中"); return }
+        if recorder != nil { notify(L("已经在录制中", "Already recording")); return }
         do {
-            let url = try Store.destination(app: app, tag: "录屏", ext: "mp4")
+            let url = try Store.destination(app: app, tag: L("录屏", "Recording"), ext: "mp4")
             let session = Recorder(screen: screen, area: area, url: url, audio: Prefs.systemAudio)
             session.done = { [weak self] result in
                 guard let self else { return }
@@ -404,7 +405,7 @@ final class App: NSObject, NSApplicationDelegate {
                     let board = clipboard
                     board.prepareForNewContents(with: .currentHostOnly)
                     board.writeObjects([file as NSURL])
-                    self.notify("录屏已保存并复制，可直接粘贴发送")
+                    self.notify(L("录屏已保存并复制，可直接粘贴发送", "Recording saved and copied, ready to paste"))
                     self.library?.reload()
                 case .failure(let error): self.notify(error.localizedDescription)
                 }
@@ -427,8 +428,8 @@ final class App: NSObject, NSApplicationDelegate {
         controller.pin = { [weak self] in self?.pinCentered($0) }
         controller.output = { [weak self] data in
             guard Prefs.autoSave else { return }
-            do { try Store.save(data, app: app, tag: "编辑"); self?.library?.reload() }
-            catch { self?.notify("存入截图库失败：\(error.localizedDescription)") }
+            do { try Store.save(data, app: app, tag: L("编辑", "Edit")); self?.library?.reload() }
+            catch { self?.notify(L("存入截图库失败：\(error.localizedDescription)", "Couldn't save to the library: \(error.localizedDescription)")) }
         }
         editors.append(controller)
         controller.show()
@@ -448,7 +449,7 @@ final class App: NSObject, NSApplicationDelegate {
             window.settings.quit = { [weak self] in self?.quitAll() }
             window.edit = { [weak self, weak window] url in
                 guard let image = Store.load(url), let screen = window?.window.screen ?? NSScreen.main else {
-                    self?.notify("无法打开这个文件")
+                    self?.notify(L("无法打开这个文件", "Couldn't open this file"))
                     return
                 }
                 self?.open(image, app: "", screen: screen)
@@ -456,7 +457,7 @@ final class App: NSObject, NSApplicationDelegate {
             window.notify = { [weak self] in self?.notify($0) }
             window.pin = { [weak self] url in
                 if let image = Store.load(url) { self?.pinCentered(image) }
-                else { self?.notify("无法打开这个文件") }
+                else { self?.notify(L("无法打开这个文件", "Couldn't open this file")) }
             }
             library = window
         }
@@ -491,7 +492,7 @@ final class App: NSObject, NSApplicationDelegate {
             if permission == .accessibility { self.scrolling?.resume(granted: granted) }
             if granted {
                 if permission == .screen { self.stalePermission = !permission.grantedHere }
-                self.notify("\(permission.title)权限已开启")
+                self.notify(L("\(permission.title)权限已开启", "\(permission.title) allowed"))
                 self.welcome?.permissionGranted()
                 self.welcome?.show()
             }

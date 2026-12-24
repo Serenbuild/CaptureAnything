@@ -30,20 +30,20 @@ final class TextResult: NSObject, NSWindowDelegate, NSTextViewDelegate {
         override func draw(_ dirtyRect: NSRect) {
             let ink = Theme.ink
             Draw.box(bounds, ink.bg)
-            Draw.text("识别结果", 24, 48, 22, ink.text, .semibold)
-            Draw.text(".", 25 + Draw.width("识别结果", 22, .semibold), 48, 22, ink.accent, .semibold)
-            Draw.text("\(count) 字 · 可直接修改", bounds.width - 24, 50, 12, ink.quiet, .medium, right: true)
+            Draw.text(L("识别结果", "Recognized Text"), 24, 48, 22, ink.text, .semibold)
+            Draw.text(".", 25 + Draw.width(L("识别结果", "Recognized Text"), 22, .semibold), 48, 22, ink.accent, .semibold)
+            Draw.text(L("\(count) 字 · 可直接修改", "\(count) characters · Editable"), bounds.width - 24, 50, 12, ink.quiet, .medium, right: true)
             Draw.box(card, ink.side, 12)
             Draw.box(card, ink.rule, 12, stroke: 1)
-            Draw.text("⌘↩ 复制 · Esc 关闭", 24, bounds.height - 34, 11, ink.quiet)
+            Draw.text(L("⌘↩ 复制 · Esc 关闭", "⌘↩ Copy · Esc Close"), 24, bounds.height - 34, 11, ink.quiet)
         }
     }
 
     let window: EditorWindow
     let field: NSTextView
-    let skip = CheckRow("下次不再弹出，识别后直接复制到剪贴板")
-    let copy = ThemedButton("复制", primary: true, target: nil, action: nil)
-    private let dismiss = ThemedButton("关闭", target: nil, action: nil)
+    let skip = CheckRow(L("下次不再弹出，识别后直接复制到剪贴板", "Don't show again; copy straight to the clipboard"))
+    let copy = ThemedButton(L("复制", "Copy"), primary: true, target: nil, action: nil)
+    private let dismiss = ThemedButton(L("关闭", "Close"), target: nil, action: nil)
     private let root = Root(frame: NSRect(x: 0, y: 0, width: 480, height: 380))
     private let scroll = NSScrollView()
     /// 复制成功后给出字数。
@@ -57,7 +57,7 @@ final class TextResult: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let scrollable = NSTextView.scrollableTextView()
         field = scrollable.documentView as! NSTextView
         super.init()
-        window.title = "识别结果"
+        window.title = L("识别结果", "Recognized Text")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
