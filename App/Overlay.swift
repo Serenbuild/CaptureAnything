@@ -219,7 +219,8 @@ final class OverlayView: NSView {
         switch action {
         case .tool(let t):
             canvas.tool = t
-            status = t.map { $0 == .text ? "点击输入文字 · 双击已有文字修改" : "拖动绘制 · 点已有标注可拖动 · Delete 删除" }
+            status = t.map { $0 == .text ? "点击输入 · 拖动移动 · 拖角缩放 · 双击改字"
+                                         : "拖动绘制 · 拖标注移动 · 拖圆点缩放 · Delete 删除" }
                 ?? idleStatus
             if let t, t == .mask { status = "实色遮挡会盖在最上层" }
         case .color(let i): colorIndex = i; canvas.ink = palette[i]
@@ -316,6 +317,9 @@ final class OverlayView: NSView {
             if h == 1 || h == 5 { NSCursor.resizeUpDown.set() }
             else if h == 3 || h == 7 { NSCursor.resizeLeftRight.set() }
             else { NSCursor.crosshair.set() }
+        } else if let canvas, let cursor = canvas.pointer(at: CGPoint(x: (p.x-canvas.frame.minX)*scale,
+                                                                     y: (p.y-canvas.frame.minY)*scale)) {
+            cursor.set()
         } else if let selection, canvas?.tool == nil, selection.contains(p) {
             NSCursor.openHand.set()
         } else { NSCursor.crosshair.set() }
@@ -326,6 +330,8 @@ final class OverlayView: NSView {
         if let selection {
             if let h = handle(at: p) { grab = (h, selection, p) }
             else if selection.contains(p) {
+                canvas?.finishText()
+                canvas?.deselect()
                 if event.clickCount == 2 { perform(.confirm) }
                 else { grab = (-1, selection, p); NSCursor.closedHand.set() }
             } else {

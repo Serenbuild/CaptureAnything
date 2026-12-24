@@ -172,9 +172,10 @@ func checkOverlay() throws {
     try checkDesign()
     try checkTextResult()
     try checkScrolling()
+    try checkAnnotations()
     precondition(TextReader.narrow("handle（_id：7）->Bool") == "handle(_id:7)->Bool" &&
                  TextReader.narrow("注意（重要）：见下") == "注意（重要）：见下", "punctuation width")
-    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings, updater, onboarding, themes, text result and scrolling capture")
+    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings, updater, onboarding, themes, text result, scrolling capture and annotation editing")
 }
 
 // 快捷键：录入、校验、停用、恢复默认。用独立的偏好域，不影响用户设置。
@@ -638,4 +639,125 @@ func checkScrolling() throws {
     }
     precondition(bytes(expected) == bytes(actual), "stitched content matches the page")
     print("PASS: long screenshot, sticky header and sidebar, auto and manual scrolling")
+}
+
+// 标注画完后移动、缩放、改字：直接给画布发鼠标事件。
+func checkAnnotations() throws {
+    guard let context = bitmap(800, 600) else { throw CaptureError.bitmap }
+    context.setFillColor(CGColor(gray: 0.6, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+    for x in stride(from: 0, to: 800, by: 6) {
+        context.setFillColor(CGColor(gray: x % 12 == 0 ? 0.1 : 0.95, alpha: 1))
+        context.fill(CGRect(x: x, y: 250, width: 6, height: 200))
+    }
+    let panel = OverlayPanel(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    let canvas = Canvas(image: context.makeImage()!, scale: 1)
+    panel.contentView!.addSubview(canvas)
+    func event(_ type: NSEvent.EventType, _ p: CGPoint, _ clicks: Int = 1) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: canvas.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+                           windowNumber: panel.windowNumber, context: nil, eventNumber: 0,
+                           clickCount: clicks, pressure: 1)!
+    }
+    func drag(_ a: CGPoint, _ b: CGPoint) {
+        canvas.mouseDown(with: event(.leftMouseDown, a))
+        canvas.mouseDragged(with: event(.leftMouseDragged, b))
+        canvas.mouseUp(with: event(.leftMouseUp, b))
+    }
+    func box(_ i: Int) -> [Int] {
+        let r = canvas.marks[i].frame
+        return [r.minX, r.minY, r.width, r.height].map { Int($0.rounded()) }
+    }
+    func pixel(_ image: CGImage, _ p: CGPoint) -> [Int] {
+        let c = bitmap(1, 1)!
+        c.draw(image.cropping(to: CGRect(x: p.x, y: p.y, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let d = c.data!.assumingMemoryBound(to: UInt8.self)
+        return [Int(d[2]), Int(d[1]), Int(d[0])]
+    }
+
+    canvas.tool = .pixelate
+    drag(CGPoint(x: 100, y: 200), CGPoint(x: 300, y: 300))
+    precondition(canvas.selected == 0 && box(0) == [100, 200, 200, 100], "a new mosaic is selected")
+    drag(CGPoint(x: 200, y: 250), CGPoint(x: 240, y: 270))
+    precondition(box(0) == [140, 220, 200, 100] && canvas.marks.count == 1, "mosaic moves")
+    drag(CGPoint(x: 340, y: 320), CGPoint(x: 440, y: 370))
+    precondition(box(0) == [140, 220, 300, 150] && canvas.marks[0].tileRect == canvas.marks[0].frame,
+                 "mosaic resizes and is resampled")
+    drag(CGPoint(x: 250, y: 300), CGPoint(x: -900, y: 300))
+    precondition(canvas.marks[0].frame.maxX == 8 && box(0)[2] == 300, "cannot be dragged out of reach")
+    drag(CGPoint(x: 3, y: 250), CGPoint(x: 335, y: 250))
+    precondition(box(0) == [40, 220, 300, 150], "keeps its size after leaving the edge")
+    canvas.step(back: true)
+    precondition(box(0)[0] == -292, "each drag is one undo step")
+    canvas.step(back: false)
+
+    canvas.tool = .text
+    canvas.mouseDown(with: event(.leftMouseDown, CGPoint(x: 100, y: 60)))
+    precondition(canvas.field != nil, "typing")
+    canvas.field!.stringValue = "说明文字"
+    canvas.finishText()
+    precondition(canvas.selected == 1 && canvas.marks[1].label == "说明文字", "text is selected after typing")
+    let small = canvas.marks[1].frame
+    canvas.tool = nil
+    func reached(_ p: CGPoint) -> NSView? { canvas.hitTest(canvas.convert(p, to: canvas.superview)) }
+    precondition(reached(CGPoint(x: small.midX, y: small.midY)) === canvas
+                 && reached(CGPoint(x: 700, y: 550)) == nil, "move mode still reaches annotations")
+    drag(CGPoint(x: small.midX, y: small.midY), CGPoint(x: small.midX + 30, y: small.midY + 10))
+    let moved = canvas.marks[1].frame
+    precondition(Int(moved.minX - small.minX) == 30 && Int(moved.minY - small.minY) == 10, "text moves")
+    drag(CGPoint(x: moved.maxX, y: moved.maxY), CGPoint(x: moved.maxX + moved.width, y: moved.maxY + moved.height))
+    let large = canvas.marks[1].frame
+    precondition(abs(large.width / moved.width - 2) < 0.1 && abs(large.minX - moved.minX) < 1
+                 && abs(large.minY - moved.minY) < 1, "a corner scales the text and the opposite corner stays")
+    var out = try canvas.export()
+    precondition(pixel(out, CGPoint(x: large.minX + 4, y: large.midY)) == [255, 255, 255], "red text on white")
+    let line = canvas.marks[1].line
+    canvas.mouseDown(with: event(.leftMouseDown, CGPoint(x: large.midX, y: large.midY), 2))
+    precondition(canvas.field != nil && canvas.marks.count == 1, "double click edits")
+    canvas.field!.stringValue = "改过了"
+    canvas.finishText()
+    precondition(canvas.marks[1].label == "改过了" && canvas.marks[1].line == line, "editing keeps the size")
+    canvas.mouseDown(with: event(.leftMouseDown, CGPoint(x: large.minX + 20, y: large.midY), 2))
+    canvas.finishText(cancelled: true)
+    precondition(canvas.marks.count == 2 && canvas.marks[1].label == "改过了", "escape restores the text")
+
+    // 光标：标注上是手型，拖的时候握紧，控制点上是缩放。
+    let now = canvas.marks[1].frame
+    canvas.tool = .rectangle
+    precondition(canvas.pointer(at: CGPoint(x: now.midX, y: now.midY)) == NSCursor.openHand, "hand over a text box")
+    precondition(canvas.pointer(at: canvas.marks[1].handles[2]) == NSCursor.crosshair, "resize on a corner")
+    precondition(canvas.pointer(at: CGPoint(x: 750, y: 20)) == nil, "nothing under the pointer")
+    canvas.mouseDown(with: event(.leftMouseDown, CGPoint(x: now.midX, y: now.midY)))
+    precondition(NSCursor.current == NSCursor.closedHand, "closed hand while dragging")
+    canvas.mouseUp(with: event(.leftMouseUp, CGPoint(x: now.midX, y: now.midY)))
+
+    canvas.ink = .white
+    canvas.tool = .text
+    canvas.mouseDown(with: event(.leftMouseDown, CGPoint(x: 500, y: 80)))
+    canvas.field!.stringValue = "浅色字"
+    canvas.finishText()
+    out = try canvas.export()
+    let pale = canvas.marks[2].frame
+    precondition(pixel(out, CGPoint(x: pale.minX + 4, y: pale.midY))[0] < 60, "white text on dark")
+    if let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"],
+       let rep = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds) {
+        canvas.cacheDisplay(in: canvas.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("editing.png"))
+    }
+
+    canvas.ink = .systemRed
+    canvas.tool = .rectangle
+    drag(CGPoint(x: 500, y: 400), CGPoint(x: 600, y: 500))
+    drag(CGPoint(x: 600, y: 450), CGPoint(x: 700, y: 450))
+    precondition(box(3) == [500, 400, 200, 100], "rectangle resizes from an edge")
+    canvas.tool = .arrow
+    drag(CGPoint(x: 60, y: 500), CGPoint(x: 200, y: 560))
+    drag(CGPoint(x: 200, y: 560), CGPoint(x: 260, y: 520))
+    precondition(canvas.marks[4].points == [CGPoint(x: 60, y: 500), CGPoint(x: 260, y: 520)], "arrow end moves")
+    canvas.tool = .pen
+    drag(CGPoint(x: 300, y: 500), CGPoint(x: 400, y: 560))
+    precondition(canvas.selected == nil, "pen strokes stay unselected")
+    panel.close()
+    print("PASS: move, resize and re-edit annotations, text backdrop")
 }

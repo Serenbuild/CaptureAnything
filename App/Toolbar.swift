@@ -113,7 +113,7 @@ final class Toolbar: NSView {
             addSubview(line)
             x += 8
         }
-        add(ToolButton(.tool(nil), symbol: "cursorarrow", hint: "移动选区  V"))
+        add(ToolButton(.tool(nil), symbol: "cursorarrow", hint: "移动选区和标注  V"))
         for t in Tool.allCases {
             add(ToolButton(.tool(t), symbol: t.symbol, hint: "\(t.title)  \(t.rawValue+1)"))
         }

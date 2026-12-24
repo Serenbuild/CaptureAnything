@@ -32,6 +32,8 @@ struct Mark {
     var points: [CGPoint]
     var label = ""
     var tile: NSImage?
+    /// 马赛克实际取样的范围：标注可以有一部分拖到画面外，拖回来时大小不变。
+    var tileRect = CGRect.zero
     var bounds: CGRect { box(points[0], points[points.count-1]).integral }
     static func cover(_ rect: CGRect) -> Mark {
         Mark(tool: .mask, color: .black, line: 1,
@@ -45,6 +47,77 @@ struct Mark {
 
     private var badgeRadius: CGFloat {
         max(line*4.2, (label as NSString).size(withAttributes: textAttributes).width*0.65)
+    }
+
+    /// 文字的底色取和字色反差大的一边，什么画面上都读得清。
+    static func backdrop(for color: NSColor) -> NSColor {
+        color.luminance > 0.5 ? NSColor(white: 0.12, alpha: 1) : .white
+    }
+    private var padding: CGSize { CGSize(width: line*2, height: line) }
+
+    /// 选中框：控制点和缩放都以它为准。
+    var frame: CGRect {
+        let first = points[0]
+        switch tool {
+        case .text:
+            return CGRect(origin: first, size: (label as NSString).size(withAttributes: textAttributes))
+                .insetBy(dx: -padding.width, dy: -padding.height)
+        case .number:
+            return CGRect(x: first.x, y: first.y, width: 0, height: 0).insetBy(dx: -badgeRadius, dy: -badgeRadius)
+        default:
+            return points.dropFirst().reduce(CGRect(origin: first, size: .zero)) {
+                $0.union(CGRect(origin: $1, size: .zero))
+            }
+        }
+    }
+
+    /// 文字和序号是四个角，箭头是两端，其余是从左上起顺时针的八个点。
+    var handles: [CGPoint] {
+        let r = frame
+        let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                       CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+        switch tool {
+        case .arrow: return [points[0], points[points.count-1]]
+        case .text, .number: return corners
+        default:
+            return [corners[0], CGPoint(x: r.midX, y: r.minY), corners[1], CGPoint(x: r.maxX, y: r.midY),
+                    corners[2], CGPoint(x: r.midX, y: r.maxY), corners[3], CGPoint(x: r.minX, y: r.midY)]
+        }
+    }
+
+    /// 把第 handle 个控制点挪动 delta 之后的样子；缩得太小时返回 nil。
+    func resized(handle: Int, by delta: CGPoint, minimumLine: CGFloat) -> Mark? {
+        var m = self
+        let from = handles[handle]
+        let to = CGPoint(x: from.x + delta.x, y: from.y + delta.y)
+        switch tool {
+        case .arrow:
+            m.points[handle == 0 ? 0 : points.count-1] = to
+        case .text, .number:
+            // 拖角改的是字号；文字固定对角，序号固定圆心。
+            let anchor = tool == .number ? points[0] : handles[(handle+2) % 4]
+            let dx = from.x - anchor.x, dy = from.y - anchor.y
+            let factor = ((to.x - anchor.x)*dx + (to.y - anchor.y)*dy) / max(dx*dx + dy*dy, 1)
+            m.line = min(max(line*factor, minimumLine), minimumLine*40)
+            if tool == .text {
+                let size = m.frame.size
+                m.points[0] = CGPoint(x: (dx < 0 ? anchor.x - size.width : anchor.x) + m.padding.width,
+                                      y: (dy < 0 ? anchor.y - size.height : anchor.y) + m.padding.height)
+            }
+        default:
+            let old = frame
+            var minX = old.minX, minY = old.minY, maxX = old.maxX, maxY = old.maxY
+            if [0, 6, 7].contains(handle) { minX = to.x }
+            if [2, 3, 4].contains(handle) { maxX = to.x }
+            if [0, 1, 2].contains(handle) { minY = to.y }
+            if [4, 5, 6].contains(handle) { maxY = to.y }
+            if tool != .pen && tool != .highlight && (abs(maxX-minX) < 4 || abs(maxY-minY) < 4) { return nil }
+            m.points = points.map {
+                CGPoint(x: old.width > 0 ? minX + ($0.x-old.minX) / old.width * (maxX-minX) : $0.x,
+                        y: old.height > 0 ? minY + ($0.y-old.minY) / old.height * (maxY-minY) : $0.y)
+            }
+        }
+        return m
     }
 
     /// 是否点在这个标注上。空心图形只认边框，方便在框里面继续画。
@@ -64,9 +137,7 @@ struct Mark {
             let reach = tool == .highlight ? max(t, line*3) : t
             return zip(points, points.dropFirst()).contains { distance(p, $0, $1) <= reach }
         case .pixelate, .mask: return rect.contains(p)
-        case .text:
-            let size = (label as NSString).size(withAttributes: textAttributes)
-            return CGRect(origin: first, size: size).insetBy(dx: -t/2, dy: -t/2).contains(p)
+        case .text: return frame.insetBy(dx: -t/2, dy: -t/2).contains(p)
         case .number: return hypot(p.x - first.x, p.y - first.y) <= badgeRadius + t/2
         }
     }
@@ -119,7 +190,7 @@ struct Mark {
             }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current?.imageInterpolation = .none
-            tile.draw(in: bounds, from: .zero, operation: .copy, fraction: 1,
+            tile.draw(in: tileRect, from: .zero, operation: .copy, fraction: 1,
                       respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
             NSGraphicsContext.restoreGraphicsState()
             return
@@ -130,6 +201,7 @@ struct Mark {
         case .number, .text:
             let size = (label as NSString).size(withAttributes: textAttributes)
             var at = first
+            if tool == .text { drawBackdrop() }
             if tool == .number {
                 let r = badgeRadius
                 NSBezierPath(ovalIn: CGRect(x: first.x-r, y: first.y-r, width: 2*r, height: 2*r)).fill()
@@ -140,6 +212,11 @@ struct Mark {
         }
         p.stroke()
     }
+
+    func drawBackdrop() {
+        Mark.backdrop(for: color).setFill()
+        NSBezierPath(roundedRect: frame, xRadius: line*1.5, yRadius: line*1.5).fill()
+    }
 }
 
 final class Canvas: NSView, NSTextFieldDelegate {
@@ -148,8 +225,8 @@ final class Canvas: NSView, NSTextFieldDelegate {
     let nativeScale: CGFloat
     var zoom: CGFloat = 1
     var tool: Tool? = .rectangle { didSet { finishText() } }
-    var ink: NSColor = .systemRed
-    var thickness: CGFloat = 3
+    var ink: NSColor = .systemRed { didSet { restyleText() } }
+    var thickness: CGFloat = 3 { didSet { if thickness != oldValue { restyleText() } } }
     var marks = [Mark]()
     private var past = [[Mark]]()
     private var future = [[Mark]]()
@@ -162,17 +239,53 @@ final class Canvas: NSView, NSTextFieldDelegate {
     var canRedo: Bool { !future.isEmpty }
     var changed: (() -> Void)?
     private(set) var selected: Int?
-    private var grab: (point: CGPoint, before: [Mark], moved: Bool)?
-    private var field: NSTextField?
-    private var fieldAt = CGPoint.zero
+    private var grab: (point: CGPoint, before: [Mark], original: Mark, handle: Int?, moved: Bool)?
+    private(set) var field: NSTextField?
+    /// 正在输入的文字；editing 记着被改的那一条原来在哪。
+    private var typing: Mark?
+    private var editing: (index: Int, before: [Mark])?
+    private var caret: NSObjectProtocol?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    // 没选工具时让事件穿透给外层（用来移动选区、双击复制）。
+    // 没选工具时只接标注和它的控制点，其余穿透给外层（用来移动选区、双击复制）。
     override func hitTest(_ point: NSPoint) -> NSView? {
-        tool == nil && !reviewing ? nil : super.hitTest(point)
+        if tool == nil && !reviewing && field == nil {
+            let p = convert(point, from: superview)
+            if pointer(at: CGPoint(x: p.x/zoom, y: p.y/zoom)) == nil { return nil }
+        }
+        return super.hitTest(point)
     }
+
+    private func handle(at p: CGPoint) -> Int? {
+        guard !reviewing, let selected, marks.indices.contains(selected) else { return nil }
+        return marks[selected].handles.firstIndex { hypot($0.x-p.x, $0.y-p.y) <= 8/zoom }
+    }
+    private func index(at p: CGPoint) -> Int? { marks.lastIndex { $0.hit(p, slop: 6/zoom) } }
+
+    /// 指针停在标注或控制点上时的光标；其他地方返回 nil。
+    func pointer(at p: CGPoint) -> NSCursor? {
+        guard !reviewing else { return nil }
+        if let h = handle(at: p), let selected {
+            guard marks[selected].handles.count == 8 else { return .crosshair }
+            if h == 1 || h == 5 { return .resizeUpDown }
+            if h == 3 || h == 7 { return .resizeLeftRight }
+            return .crosshair
+        }
+        return index(at: p) == nil ? nil : .openHand
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+    override func mouseMoved(with event: NSEvent) {
+        if let cursor = pointer(at: position(event)) { cursor.set() }
+        else if tool != nil { NSCursor.crosshair.set() }
+    }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+    func deselect() { selected = nil; needsDisplay = true }
 
     init(image: CGImage, scale: CGFloat) {
         self.image = image
@@ -206,7 +319,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
     private func retile(_ m: inout Mark) {
         let r = m.bounds.intersection(CGRect(origin: .zero, size: preview.size))
         m.tile = r.isEmpty ? nil : mosaic(image, rect: r, block: m.line*5)
-        if !r.isEmpty { m.points = [r.origin, CGPoint(x: r.maxX, y: r.maxY)] }
+        m.tileRect = r
     }
 
     func resize(_ factor: CGFloat) {
@@ -221,16 +334,8 @@ final class Canvas: NSView, NSTextFieldDelegate {
         NSGraphicsContext.current?.cgContext.scaleBy(x: zoom, y: zoom)
         paintMarks()
         draft?.draw()
-        if let selected, marks.indices.contains(selected), tool != nil {
-            let m = marks[selected]
-            var r = m.points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
-            if m.tool == .text || m.tool == .number { r = r.insetBy(dx: -m.line*5, dy: -m.line*5) }
-            let dash = NSBezierPath(rect: r.insetBy(dx: -m.line, dy: -m.line))
-            dash.lineWidth = 1/zoom
-            dash.setLineDash([4/zoom, 3/zoom], count: 2, phase: 0)
-            Theme.frameColor.setStroke()
-            dash.stroke()
-        }
+        drawTyping()
+        drawSelection()
         for (i, r) in candidates.enumerated() {
             if !skipped.contains(i) { Mark.cover(r).draw() }
             (skipped.contains(i) ? NSColor.systemOrange : Theme.frameColor).setStroke()
@@ -239,6 +344,24 @@ final class Canvas: NSView, NSTextFieldDelegate {
             outline.stroke()
         }
         NSGraphicsContext.restoreGraphicsState()
+    }
+    private func drawSelection() {
+        guard !reviewing, let selected, marks.indices.contains(selected) else { return }
+        let m = marks[selected]
+        let tint = Theme.frameColor
+        if m.tool != .arrow {
+            let dash = NSBezierPath(rect: m.frame)
+            dash.lineWidth = 1/zoom
+            dash.setLineDash([4/zoom, 3/zoom], count: 2, phase: 0)
+            tint.setStroke()
+            dash.stroke()
+        }
+        for h in m.handles {
+            let dot = NSBezierPath(ovalIn: CGRect(x: h.x, y: h.y, width: 0, height: 0).insetBy(dx: -4/zoom, dy: -4/zoom))
+            tint.setFill(); dot.fill()
+            (tint.luminance > 0.7 ? NSColor.black : NSColor.white).setStroke()
+            dot.lineWidth = 1.5/zoom; dot.stroke()
+        }
     }
     func paintMarks() {
         // Draw solid redactions last, even when a later mosaic overlaps one.
@@ -266,23 +389,62 @@ final class Canvas: NSView, NSTextFieldDelegate {
 
     // MARK: 文字直接在画面上输入
 
-    private func beginText(at point: CGPoint, _ text: String = "") {
-        let size = thickness * nativeScale * 6 * zoom
-        let input = NSTextField(frame: NSRect(x: point.x*zoom - 2, y: point.y*zoom,
-                                              width: max(120, bounds.width - point.x*zoom), height: size*1.35))
+    private func beginText(_ mark: Mark) {
+        typing = mark
+        let size = mark.line * 6 * zoom
+        let at = mark.points[0]
+        let input = NSTextField(frame: NSRect(x: at.x*zoom - 2, y: at.y*zoom,
+                                              width: max(120, bounds.width - at.x*zoom), height: size*1.35))
         input.isBordered = false
         input.drawsBackground = false
         input.focusRingType = .none
-        input.font = .systemFont(ofSize: size, weight: .semibold)
-        input.textColor = ink
-        input.placeholderString = "输入文字，回车确认"
-        input.stringValue = text
+        input.stringValue = mark.label
         input.delegate = self
         addSubview(input)
         field = input
-        fieldAt = point
+        restyle(input, mark)
         window?.makeFirstResponder(input)
+        if let editor = input.currentEditor() as? NSTextView {
+            editor.insertionPointColor = mark.color
+            // 输入法组字时底色也要跟着变宽。
+            caret = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification,
+                                                           object: editor, queue: nil) { [weak self] _ in
+                self?.needsDisplay = true
+            }
+        }
+        needsDisplay = true
     }
+
+    private static let placeholder = "输入文字，回车确认"
+
+    private func restyle(_ input: NSTextField, _ mark: Mark) {
+        let font = NSFont.systemFont(ofSize: mark.line * 6 * zoom, weight: .semibold)
+        input.font = font
+        input.textColor = mark.color
+        input.placeholderAttributedString = NSAttributedString(string: Self.placeholder, attributes: [
+            .font: font, .foregroundColor: mark.color.withAlphaComponent(0.45)])
+        input.frame.size.height = mark.line * 6 * zoom * 1.35
+        (input.currentEditor() as? NSTextView)?.insertionPointColor = mark.color
+    }
+
+    /// 输入途中换颜色或粗细，立即反映出来。
+    private func restyleText() {
+        guard let input = field, var mark = typing else { return }
+        mark.color = ink
+        mark.line = thickness*nativeScale
+        typing = mark
+        restyle(input, mark)
+        needsDisplay = true
+    }
+
+    private func drawTyping() {
+        guard let input = field, var mark = typing else { return }
+        let text = (input.currentEditor() as? NSTextView)?.string ?? input.stringValue
+        mark.label = text.isEmpty ? Self.placeholder : text
+        mark.drawBackdrop()
+    }
+
+    func controlTextDidChange(_ notification: Notification) { needsDisplay = true }
 
     /// 覆盖层里键盘交给外层处理；编辑器窗口里由画布自己接 Delete。
     private func focus() {
@@ -293,22 +455,39 @@ final class Canvas: NSView, NSTextFieldDelegate {
         super.keyDown(with: event)
     }
 
-    func finishText() {
-        guard let input = field else { return }
+    func finishText(cancelled: Bool = false) {
+        guard let input = field, var mark = typing else { return }
         field = nil
-        let text = input.stringValue
+        typing = nil
+        if let caret { NotificationCenter.default.removeObserver(caret) }
+        caret = nil
+        mark.label = input.stringValue
         input.removeFromSuperview()
         focus()
-        if !text.isEmpty {
-            commit(Mark(tool: .text, color: ink, line: thickness*nativeScale, points: [fieldAt], label: text))
+        let old = editing
+        editing = nil
+        if let old {
+            // 改字期间原文字暂时从列表里拿掉了。
+            let previous = old.before[old.index]
+            if cancelled || (mark.label == previous.label && mark.color == previous.color && mark.line == previous.line) {
+                marks = old.before
+                selected = old.index
+            } else {
+                past.append(old.before); future.removeAll()
+                if !mark.label.isEmpty { marks.insert(mark, at: old.index); selected = old.index }
+            }
+            update()
+        } else if !cancelled && !mark.label.isEmpty {
+            commit(mark)
+            selected = marks.count - 1
         }
+        needsDisplay = true
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.insertNewline(_:)) { finishText(); return true }
         if selector == #selector(NSResponder.cancelOperation(_:)) {
-            field?.stringValue = ""
-            finishText()
+            finishText(cancelled: true)
             return true
         }
         return false
@@ -326,29 +505,33 @@ final class Canvas: NSView, NSTextFieldDelegate {
             }
             return
         }
-        guard let tool else { return }
-        // 点在已有标注上就是拖动它，双击文字重新编辑。
-        let slop = 6/zoom
-        if let index = marks.lastIndex(where: { $0.hit(pt, slop: slop) }) {
-            if event.clickCount == 2, marks[index].tool == .text {
-                let old = marks[index]
-                past.append(marks); future.removeAll()
-                marks.remove(at: index)
-                selected = nil
-                ink = old.color
-                update()
-                beginText(at: old.points[0], old.label)
-                return
-            }
-            selected = index
-            grab = (pt, marks, false)
+        // 先看选中标注的控制点，再看点在哪个标注上；双击文字重新编辑。
+        let hit = index(at: pt)
+        if event.clickCount == 2, let hit, marks[hit].tool == .text {
+            let old = marks[hit]
+            editing = (hit, marks)
+            marks.remove(at: hit)
+            selected = nil
+            update()
+            beginText(old)
+            return
+        }
+        if let selected, let h = handle(at: pt) {
+            grab = (pt, marks, marks[selected], h, false)
+            return
+        }
+        if let hit {
+            selected = hit
+            grab = (pt, marks, marks[hit], nil, false)
+            NSCursor.closedHand.set()
             needsDisplay = true
             return
         }
-        selected = nil
+        deselect()
+        guard let tool else { return }
         var m = Mark(tool: tool, color: ink, line: thickness*nativeScale, points: [pt])
         if tool == .text {
-            beginText(at: pt)
+            beginText(m)
         } else if tool == .number {
             m.label = String(1 + marks.filter { $0.tool == .number }.count)
             commit(m)
@@ -358,11 +541,23 @@ final class Canvas: NSView, NSTextFieldDelegate {
     override func mouseDragged(with event: NSEvent) {
         let pt = position(event)
         if var held = grab, let selected, marks.indices.contains(selected) {
-            let dx = pt.x - held.point.x, dy = pt.y - held.point.y
-            guard dx != 0 || dy != 0 else { return }
-            marks[selected].move(dx, dy)
-            if marks[selected].tool == .pixelate { retile(&marks[selected]) }
-            held.point = pt
+            var delta = CGPoint(x: pt.x - held.point.x, y: pt.y - held.point.y)
+            if !held.moved && delta == .zero { return }
+            var m: Mark
+            if let h = held.handle {
+                guard let next = held.original.resized(handle: h, by: delta, minimumLine: 1.6*nativeScale)
+                else { return }
+                m = next
+            } else {
+                // 至少留一角在画面里，免得拖丢。
+                let r = held.original.frame, edge = 8 * nativeScale
+                delta.x = min(max(delta.x, edge - r.maxX), CGFloat(image.width) - edge - r.minX)
+                delta.y = min(max(delta.y, edge - r.maxY), CGFloat(image.height) - edge - r.minY)
+                m = held.original
+                m.move(delta.x, delta.y)
+            }
+            if m.tool == .pixelate { retile(&m) }
+            marks[selected] = m
             held.moved = true
             grab = held
             needsDisplay = true
@@ -392,6 +587,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
         if let held = grab {
             grab = nil
             if held.moved { past.append(held.before); future.removeAll(); update() }
+            pointer(at: position(event))?.set()
             return
         }
         mouseDragged(with: event)
@@ -402,7 +598,11 @@ final class Canvas: NSView, NSTextFieldDelegate {
             guard !r.isEmpty else { needsDisplay = true; return }
             retile(&m)
         }
-        if m.points.first != m.points.last || m.points.count > 2 { commit(m) }
+        if m.points.first != m.points.last || m.points.count > 2 {
+            commit(m)
+            // 画完就能直接拖动缩放；手写笔画不选中，免得下一笔碰到控制点。
+            if m.tool != .pen && m.tool != .highlight { selected = marks.count - 1 }
+        }
         needsDisplay = true
     }
     func commit(_ m: Mark) {
