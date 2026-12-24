@@ -103,19 +103,6 @@ struct LiveText {
         return Position(line: i, index: line.cells.filter { $0.midX < p.x }.count)
     }
 
-    /// 双击取词。中文按词语切分。
-    func word(at p: CGPoint) -> (Position, Position)? {
-        guard let i = self.line(at: p), let hit = lines[i].cells.firstIndex(where: { p.x < $0.maxX }) else { return nil }
-        let text = String(lines[i].text)
-        var found = (hit, hit + 1)
-        text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { _, range, _, stop in
-            let from = text.distance(from: text.startIndex, to: range.lowerBound)
-            let to = text.distance(from: text.startIndex, to: range.upperBound)
-            if from <= hit && hit < to { found = (from, to); stop = true }
-        }
-        return (Position(line: i, index: found.0), Position(line: i, index: found.1))
-    }
-
     /// 选中范围里每一行取哪几个字。跨行时只带上和首尾两行同一栏的内容，避免把旁边栏目卷进来。
     private func pieces(_ a: Position, _ b: Position) -> [(Int, Range<Int>)] {
         let from = min(a, b), to = max(a, b)

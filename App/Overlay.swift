@@ -8,6 +8,11 @@ enum Outcome {
 /// 覆盖层用非激活面板：拿得到键盘，又不抢走当前应用的焦点。
 final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    // 双击结束要在事件分发之前判断：不管点到的是画布、输入框还是覆盖层本身。
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, (contentView as? OverlayView)?.intercept(event) == true { return }
+        super.sendEvent(event)
+    }
 }
 
 /// 在画面之上画遮罩、边框、控制点和放大镜，自身不接收事件。
@@ -49,6 +54,8 @@ final class OverlayView: NSView {
     private var picked: (from: LiveText.Position, to: LiveText.Position)?
     private var anchor: LiveText.Position?
     private var liveToken = 0
+    private var beforeClick: Canvas.Moment?
+    private var clickedMark = false
     private var readJob: DispatchWorkItem?
     private var recognizing = false
     /// 一次只认一张，反复挪选区时不会叠着占内存。
@@ -165,8 +172,8 @@ final class OverlayView: NSView {
         window?.invalidateCursorRects(for: self)
     }
 
-    private let idleStatus = "回车复制图片 · 其他操作点上面的按钮 · 右键重选"
-    private let textStatus = "拖过文字即复制 · 回车复制图片 · 右键重选"
+    private let idleStatus = "双击或回车复制图片 · 其他操作点按钮 · 右键重选"
+    private let textStatus = "拖过文字即复制 · 双击或回车复制图片 · 右键重选"
 
     // MARK: 直接划选文字
 
@@ -378,6 +385,27 @@ final class OverlayView: NSView {
 
     // MARK: 鼠标
 
+    /// 在选区里没有标注的地方双击：复制图片并结束。返回 true 表示这一下已经处理掉了。
+    func intercept(_ event: NSEvent) -> Bool {
+        guard let canvas else { beforeClick = nil; clickedMark = false; return false }
+        if event.clickCount == 1 {
+            // 以第一下之前的画面为准：序号工具第一下自己就会放一个标注。
+            clickedMark = canvas.isAnnotated(at: pixel(location(event)))
+            // 正在打字时，这一下只是结束输入，输入好的字不能算作误画。
+            beforeClick = canvas.field == nil ? canvas.moment : nil
+            return false
+        }
+        let p = location(event)
+        guard event.clickCount == 2, !clickedMark, let selection, selection.insetBy(dx: -6, dy: -6).contains(p),
+              toolbar?.frame.contains(p) != true, !canvas.reviewing, !busy else { return false }
+        // 空的输入框直接撤掉；打好的字由导出时收进画面。
+        if canvas.field?.stringValue.isEmpty == true { canvas.finishText(cancelled: true) }
+        if let beforeClick { canvas.rewind(to: beforeClick) }
+        beforeClick = nil
+        perform(.confirm)
+        return true
+    }
+
     private func handles(_ r: CGRect) -> [CGPoint] {
         [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
          CGPoint(x: r.maxX, y: r.midY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.midX, y: r.maxY),
@@ -429,27 +457,15 @@ final class OverlayView: NSView {
             else if selection.contains(p) {
                 canvas?.finishText()
                 canvas?.deselect()
-                // 落在文字上就是划选（按住 ⌥ 仍是拖动选区）。双击取词，三击取整行。
+                // 落在文字上就是划选（按住 ⌥ 仍是拖动选区）。
                 if !event.modifierFlags.contains(.option), overText(p), let text = selectable {
-                    let at = pixel(p)
-                    if event.clickCount == 2, let word = text.word(at: at) {
-                        picked = word
-                        copyPicked()
-                    } else if event.clickCount > 2, let i = text.line(at: at) {
-                        picked = (LiveText.Position(line: i, index: 0),
-                                  LiveText.Position(line: i, index: text.lines[i].text.count))
-                        copyPicked()
-                    } else {
-                        dropPicked()
-                        anchor = text.caret(at: at)
-                        NSCursor.iBeam.set()
-                    }
+                    dropPicked()
+                    anchor = text.caret(at: pixel(p))
+                    NSCursor.iBeam.set()
                     redraw()
                     return
                 }
-                // 划出文字后，双击空白处是结束，不能用图片盖掉刚复制的字。
-                if event.clickCount == 2 { if picked == nil { perform(.confirm) } else { done?(nil) } }
-                else { dropPicked(); grab = (-1, selection, p); NSCursor.closedHand.set() }
+                dropPicked(); grab = (-1, selection, p); NSCursor.closedHand.set()
             } else {
                 canvas?.finishText()
             }

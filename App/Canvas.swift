@@ -625,5 +625,21 @@ final class Canvas: NSView, NSTextFieldDelegate {
         if !back, let next = future.popLast() { past.append(marks); marks = next }
         update()
     }
+    /// 某一刻的标注和撤销记录；双击结束时用来抹掉第一下单击顺手画出的东西。
+    struct Moment { let marks: [Mark], past: [[Mark]], future: [[Mark]] }
+    var moment: Moment { Moment(marks: marks, past: past, future: future) }
+    func rewind(to moment: Moment) {
+        draft = nil; grab = nil; selected = nil
+        marks = moment.marks; past = moment.past; future = moment.future
+        update()
+    }
+    /// 这一点上有没有标注：已画的、它的控制点、或正在输入的文字。
+    func isAnnotated(at p: CGPoint) -> Bool {
+        if pointer(at: p) != nil { return true }
+        guard let input = field, var mark = typing, !input.stringValue.isEmpty else { return false }
+        mark.label = input.stringValue
+        return mark.frame.contains(p)
+    }
+
     func update() { needsDisplay = true; changed?() }
 }

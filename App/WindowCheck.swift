@@ -174,9 +174,10 @@ func checkOverlay() throws {
     try checkScrolling()
     try checkAnnotations()
     try checkLiveText()
+    try checkDoubleClick()
     precondition(TextReader.narrow("handle（_id：7）->Bool") == "handle(_id:7)->Bool" &&
                  TextReader.narrow("注意（重要）：见下") == "注意（重要）：见下", "punctuation width")
-    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings, updater, onboarding, themes, text result, scrolling capture, annotation editing and live text selection")
+    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings, updater, onboarding, themes, text result, scrolling capture, annotation editing, live text selection and double click")
 }
 
 // 快捷键：录入、校验、停用、恢复默认。用独立的偏好域，不影响用户设置。
@@ -816,9 +817,8 @@ func checkLiveText() throws {
     precondition(copied == "录屏", "Chinese characters: \(copied)")
     drag(point(0, "Hold the Command ", 3), point(2, "Account number", -2))
     precondition(copied == "key to select\n长截图和录屏用同一个框选流程\nAccount number", "across lines: \(copied)")
-    view.mouseDown(with: event(.leftMouseDown, point(2, "Account nu"), 2))
-    view.mouseUp(with: event(.leftMouseUp, point(2, "Account nu"), 2))
-    precondition(copied == "number" && !finished, "double click takes a word: \(copied)")
+    drag(point(2, "Account ", 3), point(2, "Account number", -2))
+    precondition(copied == "number" && !finished, "one word: \(copied)")
     if let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"],
        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -857,4 +857,86 @@ func checkLiveText() throws {
                  "a word level box is divided")
     panel.close()
     print("PASS: text selected straight from the capture is copied")
+}
+
+// 框内双击即结束：经由面板分发事件，各种工具状态都要成立。
+func checkDoubleClick() throws {
+    let size = CGSize(width: 800, height: 400)
+    guard let context = bitmap(800, 400) else { throw CaptureError.bitmap }
+    context.setFillColor(CGColor(gray: 0.9, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: 800, height: 400))
+    let image = context.makeImage()!
+    var panel: OverlayPanel!, view: OverlayView!, result: CGImage?
+    func open(_ tool: Tool?) {
+        view = OverlayView(size: size, image: image, scale: 1, windows: [], origin: .zero)
+        panel = OverlayPanel(contentRect: CGRect(origin: .zero, size: size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        panel.orderFrontRegardless()
+        result = nil
+        view.done = { if case .copy(let image)? = $0 { result = image } }
+        view.select(CGRect(x: 20, y: 20, width: 700, height: 250))
+        view.perform(.tool(tool))
+    }
+    func click(_ p: CGPoint, _ clicks: Int) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            panel.sendEvent(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0,
+                clickCount: clicks, pressure: 1)!)
+        }
+    }
+    func double(_ p: CGPoint) { click(p, 1); click(p, 2) }
+    let spot = CGPoint(x: 300, y: 120)
+
+    // 先确认单击确实到了画布，否则下面的「不留痕迹」是空话。
+    open(.number)
+    click(spot, 1)
+    precondition(view.canvas!.marks.count == 1, "a single click reaches the canvas")
+    panel.close()
+
+    for tool in [nil, Tool.rectangle, .oval, .arrow, .pen, .highlight, .number, .pixelate, .mask, .text] {
+        open(tool)
+        double(spot)
+        precondition(result?.width == 700 && view.canvas!.marks.isEmpty,
+                     "double click finishes and leaves nothing behind: \(tool?.title ?? "move")")
+    }
+    // 点在标注上保持原来的操作，不结束。画布坐标比视图坐标各少 20。
+    let marked: [Mark] = [
+        Mark(tool: .number, color: .systemRed, line: 3, points: [CGPoint(x: 280, y: 100)], label: "1"),
+        Mark(tool: .pixelate, color: .systemRed, line: 3, points: [CGPoint(x: 250, y: 70), CGPoint(x: 330, y: 130)]),
+        Mark(tool: .rectangle, color: .systemRed, line: 3, points: [CGPoint(x: 280, y: 60), CGPoint(x: 400, y: 160)]),
+    ]
+    for mark in marked {
+        for tool in [nil, Tool.rectangle, .number] {
+            open(tool)
+            view.canvas!.commit(mark)
+            double(spot)
+            precondition(result == nil, "double click on an annotation keeps editing: \(mark.tool.title)")
+            panel.close()
+        }
+    }
+    // 空心框的里面没有标注，照样结束，框保留。
+    open(.rectangle)
+    view.canvas!.commit(marked[2])
+    double(CGPoint(x: 360, y: 130))
+    precondition(result != nil && view.canvas!.marks.count == 1, "inside a hollow box is empty space")
+    // 打字打到一半，在别处双击：字要保留。
+    open(.text)
+    click(spot, 1)
+    view.canvas!.field!.stringValue = "保留这句"
+    double(CGPoint(x: 600, y: 230))
+    precondition(result != nil && view.canvas!.marks.map(\.label) == ["保留这句"], "typed text is kept")
+    // 文字标注上双击仍是改字。
+    open(nil)
+    view.canvas!.commit(Mark(tool: .text, color: .systemRed, line: 4, points: [CGPoint(x: 200, y: 80)], label: "改我"))
+    double(CGPoint(x: 232, y: 110))
+    precondition(result == nil && view.canvas!.field != nil, "double click on a text mark edits it")
+    // 框外和打码确认中不结束。
+    open(nil)
+    double(CGPoint(x: 760, y: 350))
+    precondition(result == nil, "outside the selection")
+    view.canvas!.candidates = [CGRect(x: 250, y: 80, width: 100, height: 40)]
+    double(spot)
+    precondition(result == nil && view.canvas!.marks.isEmpty, "reviewing masks")
+    print("PASS: double click inside the selection finishes the capture")
 }
