@@ -577,7 +577,7 @@ final class OverlayView: NSView {
             case 126: deeper(1)
             case 125: deeper(-1)
             default:
-                if key == "c", let cursor, let color = colorHex(at: cursor) {
+                if key == "c", let cursor, let color = colorText(at: cursor) {
                     _ = copyText(color)
                     done?(nil)
                 }
@@ -603,15 +603,30 @@ final class OverlayView: NSView {
         }
     }
 
+    /// 单按 Shift 在 HEX 和 RGB 之间切换，选过的格式会记住。
+    override func flagsChanged(with event: NSEvent) {
+        let held = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        guard selection == nil, held == .shift else { return super.flagsChanged(with: event) }
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "colorRGB"), forKey: "colorRGB")
+        refresh()
+    }
+
     // MARK: 绘制
 
-    private func colorHex(at p: CGPoint) -> String? {
+    private func color(at p: CGPoint) -> (r: Int, g: Int, b: Int)? {
         let x = min(Int(p.x*scale), image.width-1), y = min(Int(p.y*scale), image.height-1)
         guard x >= 0, y >= 0, let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
               let context = bitmap(1, 1) else { return nil }
         context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        return String(format: "#%02X%02X%02X", data[2], data[1], data[0])
+        return (Int(data[2]), Int(data[1]), Int(data[0]))
+    }
+
+    /// 按当前格式写出的色值，复制的就是它。
+    func colorText(at p: CGPoint) -> String? {
+        guard let c = color(at: p) else { return nil }
+        return UserDefaults.standard.bool(forKey: "colorRGB")
+            ? "rgb(\(c.r), \(c.g), \(c.b))" : String(format: "#%02X%02X%02X", c.r, c.g, c.b)
     }
 
     fileprivate func drawShade() {
@@ -658,7 +673,7 @@ final class OverlayView: NSView {
             let tips = L("单击选中 · 拖动框选 · 空格全屏", "Click to pick · Drag to frame · Space: full screen") +
                 (levels.count > 1 ? L(" · 滚轮切换层级", " · Scroll: level") : "") +
                 (Detect.elementsAllowed ? L(" · Tab 窗口/元素", " · Tab: window/element") : "") +
-                L(" · C 取色 · Esc 取消", " · C: copy color · Esc: cancel")
+                L(" · Esc 取消", " · Esc: cancel")
             let size = (tips as NSString).size(withAttributes: chipAttributes)
             chip(tips, at: CGPoint(x: bounds.midX - size.width/2, y: bounds.height - 56))
             if let cursor { loupe(at: cursor) }
@@ -677,33 +692,78 @@ final class OverlayView: NSView {
         (text as NSString).draw(at: point, withAttributes: chipAttributes)
     }
 
-    /// 像素放大镜：对齐边缘和取色用。
+    /// 像素放大镜：对齐边缘和取色用。一张卡片，上面是带网格的像素，下面是色值、坐标和按键。
     private func loupe(at p: CGPoint) {
-        let cells = 13, side: CGFloat = 104
+        let columns = 17, rows = 11, unit: CGFloat = 10
+        let width = unit*CGFloat(columns), view = unit*CGFloat(rows), height = view + 68
         var x = p.x + 18, y = p.y + 18
-        if x + side > bounds.width - 6 { x = p.x - 18 - side }
-        if y + side + 28 > bounds.height - 6 { y = p.y - 46 - side }
-        let target = CGRect(x: x, y: y, width: side, height: side)
-        let source = CGRect(x: Int(p.x*scale) - cells/2, y: Int(p.y*scale) - cells/2, width: cells, height: cells)
-        NSColor.black.setFill()
-        NSBezierPath(rect: target.insetBy(dx: -1, dy: -1)).fill()
+        if x + width > bounds.width - 6 { x = p.x - 18 - width }
+        if y + height > bounds.height - 6 { y = p.y - 18 - height }
+        let card = CGRect(x: x, y: y, width: width, height: height)
+        let shape = NSBezierPath(roundedRect: card, xRadius: 10, yRadius: 10)
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
+        shadow.shadowBlurRadius = 14
+        shadow.shadowOffset = NSSize(width: 0, height: -4)
+        shadow.set()
+        NSColor(white: 0.11, alpha: 1).setFill()
+        shape.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        let px = Int(p.x*scale), py = Int(p.y*scale)
+        let source = CGRect(x: px - columns/2, y: py - rows/2, width: columns, height: rows)
         let visible = source.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         if let part = image.cropping(to: visible) {
-            let unit = side / CGFloat(cells)
             let r = CGRect(x: x + (visible.minX-source.minX)*unit, y: y + (visible.minY-source.minY)*unit,
                            width: visible.width*unit, height: visible.height*unit)
-            NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current?.imageInterpolation = .none
             NSImage(cgImage: part, size: visible.size).draw(in: r, from: .zero, operation: .copy, fraction: 1,
                 respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
-            NSGraphicsContext.restoreGraphicsState()
         }
-        Theme.frameColor.setStroke()
-        let unit = side / CGFloat(cells)
-        NSBezierPath(rect: CGRect(x: x + unit*CGFloat(cells/2), y: y + unit*CGFloat(cells/2),
-                                  width: unit, height: unit)).stroke()
-        if let hex = colorHex(at: p) {
-            chip("\(hex)  \(Int(p.x*scale)), \(Int(p.y*scale))", at: CGPoint(x: x + 4, y: y + side + 8))
+        let center = CGRect(x: x + unit*CGFloat(columns/2), y: y + unit*CGFloat(rows/2), width: unit, height: unit)
+        // 十字线只铺在中心像素之外，中心颜色保持原样。
+        Theme.frameColor.withAlphaComponent(0.3).setFill()
+        for bar in [CGRect(x: x, y: center.minY, width: center.minX - x, height: unit),
+                    CGRect(x: center.maxX, y: center.minY, width: x + width - center.maxX, height: unit),
+                    CGRect(x: center.minX, y: y, width: unit, height: center.minY - y),
+                    CGRect(x: center.minX, y: center.maxY, width: unit, height: y + view - center.maxY)] {
+            bar.fill(using: .sourceOver)
         }
+        // 中灰网格在纯白和纯黑上都看得见。
+        NSColor(white: 0.5, alpha: 0.28).setFill()
+        for i in 1..<columns { CGRect(x: x + CGFloat(i)*unit, y: y, width: 0.5, height: view).fill(using: .sourceOver) }
+        for i in 1..<rows { CGRect(x: x, y: y + CGFloat(i)*unit, width: width, height: 0.5).fill(using: .sourceOver) }
+        // 白框外再套黑框，任何底色上都认得出取的是哪一格。
+        NSColor.white.setStroke()
+        NSBezierPath(rect: center.insetBy(dx: -0.5, dy: -0.5)).stroke()
+        NSColor.black.setStroke()
+        NSBezierPath(rect: center.insetBy(dx: -1.5, dy: -1.5)).stroke()
+        NSColor(white: 0.11, alpha: 1).setFill()
+        CGRect(x: x, y: y + view, width: width, height: height - view).fill()
+
+        func line(_ text: String, _ at: CGPoint, _ size: CGFloat, _ alpha: CGFloat, _ weight: NSFont.Weight = .regular) {
+            (text as NSString).draw(at: at, withAttributes: [
+                .foregroundColor: NSColor.white.withAlphaComponent(alpha),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)])
+        }
+        if let c = color(at: p), let text = colorText(at: p) {
+            let swatch = NSBezierPath(roundedRect: CGRect(x: x + 10, y: y + view + 9, width: 14, height: 14),
+                                      xRadius: 3, yRadius: 3)
+            NSColor(srgbRed: CGFloat(c.r)/255, green: CGFloat(c.g)/255, blue: CGFloat(c.b)/255, alpha: 1).setFill()
+            swatch.fill()
+            NSColor.white.withAlphaComponent(0.45).setStroke()
+            swatch.stroke()
+            line(text, CGPoint(x: x + 31, y: y + view + 8), 12.5, 1, .semibold)
+        }
+        line("X \(px)   Y \(py)", CGPoint(x: x + 10, y: y + view + 29), 11, 0.7)
+        line(L("C 复制色值 · ⇧ 换格式", "C copy · ⇧ HEX/RGB"), CGPoint(x: x + 10, y: y + view + 47), 11, 0.5)
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.white.withAlphaComponent(0.22).setStroke()
+        shape.stroke()
     }
 }

@@ -55,6 +55,19 @@ func checkOverlay() throws {
         try rep.representation(using: .png, properties: [:])!
             .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
     }
+    // 取色：复制的是卡片上显示的格式，Shift 切换。
+    let format = UserDefaults.standard.object(forKey: "colorRGB")
+    defer { UserDefaults.standard.set(format, forKey: "colorRGB") }
+    UserDefaults.standard.set(false, forKey: "colorRGB")
+    let shift = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: .shift, timestamp: 0,
+        windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)!
+    let white = CGPoint(x: 300, y: 350)
+    precondition(view.colorText(at: white) == "#FFFFFF", "hex")
+    view.flagsChanged(with: shift)
+    precondition(view.colorText(at: white) == "rgb(255, 255, 255)", "rgb")
+    view.track(CGPoint(x: 700, y: 500))
+    try render("hover-rgb.png")
+    view.flagsChanged(with: shift)
     view.track(CGPoint(x: 300, y: 250))
     try render("hover.png")
     var outcome: Outcome?
@@ -585,6 +598,8 @@ func checkScrolling() throws {
     func wait(_ what: String, _ done: () -> Bool) {
         let limit = Date().addingTimeInterval(30)
         while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        // 优化构建会丢掉断言文字，超时的步骤要自己打印出来。
+        if !done() { print("TIMEOUT: \(what) · rows=\(session.rows) offset=\(offset)") }
         precondition(done(), what)
     }
     let screen = NSScreen.main!

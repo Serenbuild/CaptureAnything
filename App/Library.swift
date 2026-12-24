@@ -36,8 +36,8 @@ private final class Sidebar: NSView {
         Draw.box(CGRect(x: Self.width-1, y: 0, width: 1, height: h), c.rule)
         Draw.box(CGRect(x: 23, y: 37, width: 32, height: 32), c.accent, 10)
         Draw.viewfinder(CGRect(x: 33, y: 47, width: 13, height: 13), c.onAccent)
-        Draw.text("capture", 64, 53, 15, c.text, .semibold)
-        Draw.text("anything", 64 + Draw.width("capture", 15, .semibold), 53, 15, c.accent, .semibold)
+        Draw.text("Capture", 64, 53, 15, c.text, .semibold)
+        Draw.text("Anything", 64 + Draw.width("Capture", 15, .semibold), 53, 15, c.accent, .semibold)
         Draw.text(L("工作区", "Workspace"), 27, 94, 11, c.quiet, .semibold)
         for i in 0..<4 {
             let r = navRect(i), active = i == selected && !settingsOpen

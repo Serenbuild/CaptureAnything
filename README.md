@@ -47,7 +47,7 @@ All three can be changed or disabled (press Delete) on the settings page. A comb
 
 - Move the pointer over a window to preselect it. **Click** to accept, **drag** for a custom area, press **Space** for the whole screen.
 - With Accessibility permission (granted from the library's settings page), controls and content blocks inside a window can be picked too. **Scroll** to change level, **Tab** to switch between window and element. How fine this gets depends on the target app.
-- A magnifier shows pixels and colour; **C** copies the colour value.
+- A magnifier shows a pixel grid, the colour and the position; **C** copies the colour value and **Shift** switches between HEX and RGB.
 
 Once an area is selected, the toolbar appears beside it:
 
