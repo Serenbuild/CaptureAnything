@@ -15,6 +15,14 @@ iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 # 构建目录里的应用不留系统登记，免得在启动台里和已安装的那份重名出现。
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
+# 发布版不带自检代码；测试版用同样的编译参数另编一份。
+SOURCES=()
+for f in App/*.swift; do
+    case "$f" in App/SelfTest.swift|App/WindowCheck.swift) ;; *) SOURCES+=("$f") ;; esac
+done
+SWIFT_FLAGS=(-swift-version 5 -Osize -whole-module-optimization -import-objc-header Core/Stitch.h
+             -Xlinker -dead_strip -Xfrontend -disable-reflection-metadata)
+
 STAGE=""
 trap 'if [[ -n "$STAGE" ]]; then rm -rf "$STAGE"; fi' EXIT
 
@@ -35,8 +43,7 @@ for ARCH in "${ARCHS[@]}"; do
     xcrun clang -target "$TARGET" -std=c11 -Os -Wall -Wextra -Werror -c Core/Stitch.c -o "$OUT/Stitch.o"
     xcrun clang -target "$TARGET" -fobjc-arc -Os -Wall -Wextra -Werror -Wno-unused-parameter \
       -Wno-four-char-constants Agent/agent.m -framework AppKit -framework Carbon -o "$AGENT"
-    xcrun swiftc -swift-version 5 -target "$TARGET" -Osize -whole-module-optimization \
-      -import-objc-header Core/Stitch.h App/*.swift "$OUT/Stitch.o" -o "$BIN"
+    xcrun swiftc "${SWIFT_FLAGS[@]}" -target "$TARGET" "${SOURCES[@]}" "$OUT/Stitch.o" -o "$BIN"
     strip -x "$AGENT" "$BIN"
     cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
     cp App/Info.plist "$APP/Contents/Info.plist"
@@ -48,9 +55,23 @@ for ARCH in "${ARCHS[@]}"; do
     test "$(lipo -archs "$AGENT")" = "$ARCH"
 
     if arch "-$ARCH" /usr/bin/true 2>/dev/null; then
+        # 发布版本身要能启动：权限探针只返回 0 或 1。
+        "$BIN" --probe-accessibility || [[ $? -eq 1 ]]
+        # 测试版放进一份应用副本里运行，环境和发布版一致。
+        TEST="$OUT/test/CaptureAnything.app"
+        rm -rf "$OUT/test"
+        mkdir -p "$OUT/test"
+        ditto "$APP" "$TEST"
+        xcrun swiftc "${SWIFT_FLAGS[@]}" -D SELF_TEST -target "$TARGET" App/*.swift "$OUT/Stitch.o" \
+          -o "$TEST/Contents/MacOS/CaptureWorker"
+        # x86_64 链接器不会自动签名，得先签里面的可执行文件。
+        codesign --force --sign - "$TEST/Contents/MacOS/CaptureWorker"
+        codesign --force --sign - "$TEST"
         # 自检中途退出时退出码可能仍是 0，所以要看到结束标记才算通过。
-        "$BIN" --self-test | tee "$OUT/self-test.log"
+        "$TEST/Contents/MacOS/CaptureWorker" --self-test | tee "$OUT/self-test.log"
         grep -qx 'SELF-TEST COMPLETE' "$OUT/self-test.log"
+        "$LSREGISTER" -u "$PWD/$TEST" >/dev/null 2>&1 || true
+        rm -rf "$OUT/test"
     else
         echo "本机无法运行 $ARCH，跳过它的自检。"
     fi
@@ -60,7 +81,8 @@ for ARCH in "${ARCHS[@]}"; do
     ditto "$APP" "$STAGE/CaptureAnything.app"
     ln -s /Applications "$STAGE/Applications"
     DMG="dist/CaptureAnything-$VERSION-preview-$LABEL.dmg"
-    hdiutil create -quiet -ov -volname CaptureAnything -format UDZO -srcfolder "$STAGE" "$DMG"
+    # ULMO 是 LZMA 压缩，比 UDZO 小约三成，macOS 10.15 起能打开。
+    hdiutil create -quiet -ov -volname CaptureAnything -format ULMO -srcfolder "$STAGE" "$DMG"
     hdiutil verify -quiet "$DMG"
     shasum -a 256 "$DMG"
     rm -rf "$STAGE"

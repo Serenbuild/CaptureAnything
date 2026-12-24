@@ -112,7 +112,7 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 ## 占用
 
-常驻进程只有菜单栏图标和快捷键监听，空闲约 12 MB（`phys_footprint`，macOS 26 实测）。截图、取字、录屏时另起 worker 进程，会用到几十到上百 MB，空闲 8 秒后退出并归还内存。有贴图、录屏或窗口打开时 worker 保持运行。每个安装包不到 2 MB。
+常驻进程只有菜单栏图标和快捷键监听，空闲约 12 MB（`phys_footprint`，macOS 26 实测）。截图、取字、录屏时另起 worker 进程，会用到几十到上百 MB，空闲 8 秒后退出并归还内存。有贴图、录屏或窗口打开时 worker 保持运行。每个安装包不到 1 MB。
 
 其中约一半是菜单栏图标带来的 AppKit 开销。不带图标约 6 MB，但带图标就无法低于 10 MB（最小原型实测约 11.7 MB）。
 
@@ -124,7 +124,7 @@ bash Scripts/build.sh   # 编译、自检，生成两种芯片的 DMG；可加 a
 bash Scripts/smoke.sh   # 常驻进程内存须低于 14 MB
 ```
 
-自检只用合成画面，不读取桌面。设置 `CAPTURE_RENDER_DIR` 后运行 `CaptureWorker --self-test` 可导出界面渲染图。
+自检是 `build.sh` 另外编出来的一份，不随应用分发。它只用合成画面，不读取桌面。运行 `build.sh` 时把 `CAPTURE_RENDER_DIR` 指向一个已有的文件夹，可导出界面渲染图。
 
 ## 实机验收清单
 

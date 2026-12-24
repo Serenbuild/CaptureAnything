@@ -102,7 +102,7 @@ Records the selected area to H.264 MP4 at 30 frames per second. The file is on t
 
 ## Resource use
 
-The resident process holds only the menu bar icon and the shortcut listener, about 12 MB when idle (`phys_footprint`, measured on macOS 26). Capturing, recognising text and recording start a separate worker process that uses tens to hundreds of MB, then exits and returns the memory after 8 idle seconds. The worker stays while pins, a recording or a window are open. Each installer is under 2 MB.
+The resident process holds only the menu bar icon and the shortcut listener, about 12 MB when idle (`phys_footprint`, measured on macOS 26). Capturing, recognising text and recording start a separate worker process that uses tens to hundreds of MB, then exits and returns the memory after 8 idle seconds. The worker stays while pins, a recording or a window are open. Each installer is under 1 MB.
 
 About half of the idle memory is the AppKit cost of the menu bar icon. Without the icon it is about 6 MB, but with one it cannot go below 10 MB (a minimal prototype measured about 11.7 MB).
 
@@ -122,7 +122,7 @@ bash Scripts/build.sh   # compile, self-test and make DMGs for both chips; add a
 bash Scripts/smoke.sh   # the resident process must stay under 14 MB
 ```
 
-The self-test uses synthetic images only and never reads your desktop. Set `CAPTURE_RENDER_DIR` and run `CaptureWorker --self-test` to export renders of the interface.
+The self-test is a second build made by `build.sh`; its code is not shipped. It uses synthetic images only and never reads your desktop. To export renders of the interface, point `CAPTURE_RENDER_DIR` at an existing folder when running `build.sh`.
 
 ## Manual checks
 

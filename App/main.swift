@@ -6,6 +6,8 @@ if CommandLine.arguments.contains("--probe-screen") { exit(CGPreflightScreenCapt
 if CommandLine.arguments.contains("--probe-accessibility") { exit(AXIsProcessTrusted() ? 0 : 1) }
 
 let application = NSApplication.shared
+// 自检代码只编进 build.sh 另外生成的测试版，不随应用分发。
+#if SELF_TEST
 if CommandLine.arguments.contains("--self-test") {
     // 中途崩溃时也能看到停在哪一项；断言按中文界面写，不跟随运行机器的语言。
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -13,6 +15,7 @@ if CommandLine.arguments.contains("--self-test") {
     Language.forced = ProcessInfo.processInfo.environment["CAPTURE_LANGUAGE"] != "en"
     do { try selfTest(); try checkEditor(); try checkOverlay(); try checkLanguage(); print("SELF-TEST COMPLETE"); exit(0) } catch { print(error); exit(1) }
 }
+#endif
 let app = App()
 application.setActivationPolicy(.accessory)
 application.delegate = app

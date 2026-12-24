@@ -18,8 +18,22 @@ for base in [16,32,128,256,512] {
         NSGraphicsContext.current = g
         g.cgContext.scaleBy(x: CGFloat(px)/1024,y: CGFloat(px)/1024)
         let shell = NSBezierPath(roundedRect: CGRect(x: 95,y: 95,width: 834,height: 834),xRadius: 190,yRadius: 190)
-        NSGradient(colorsAndLocations: (rgb(0xE16C94), 0), (rgb(0xD1244F), 0.55), (rgb(0xB91F46), 1))!
-            .draw(in: shell,angle: -60)
+        // 渐变用纯色细条拼：系统渐变会掺抖动噪点，PNG 压不下去，图标会大一倍。
+        let stops = NSGradient(colorsAndLocations: (rgb(0xE16C94), 0), (rgb(0xD1244F), 0.55), (rgb(0xB91F46), 1))!
+        NSGraphicsContext.saveGraphicsState()
+        shell.addClip()
+        let angle = -60 * CGFloat.pi / 180
+        let reach = 834 / 2 * (abs(cos(angle)) + abs(sin(angle))), steps = 192
+        let turn = NSAffineTransform()
+        turn.translateX(by: 512, yBy: 512)
+        turn.rotate(byRadians: angle)
+        turn.concat()
+        for i in 0..<steps {
+            let width = 2 * reach / CGFloat(steps)
+            stops.interpolatedColor(atLocation: (CGFloat(i) + 0.5) / CGFloat(steps)).setFill()
+            CGRect(x: -reach + CGFloat(i) * width, y: -720, width: width + 2, height: 1440).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
 
         // 小尺寸下细线会发虚，单独加粗。
         let line: CGFloat = px <= 32 ? 70 : px <= 64 ? 58 : 46
