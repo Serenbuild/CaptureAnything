@@ -129,15 +129,22 @@ enum Draw {
         path.stroke()
     }
 
-    /// 品牌取景框：四角加中心点。
-    static func viewfinder(_ rect: CGRect, _ color: NSColor, width: CGFloat = 2) {
-        let arm = rect.width * 0.28
+    /// 品牌取景框：rect 是四角围出的框，圆点落在框外左上角（用于翻转坐标）。
+    static func viewfinder(_ rect: CGRect, _ color: NSColor, width: CGFloat = 1.5) {
+        let arm = rect.width * 0.3
+        color.setStroke()
         for (x, y, dx, dy) in [(rect.minX, rect.minY, arm, arm), (rect.maxX, rect.minY, -arm, arm),
                                (rect.minX, rect.maxY, arm, -arm), (rect.maxX, rect.maxY, -arm, -arm)] {
-            line([CGPoint(x: x, y: y + dy), CGPoint(x: x, y: y), CGPoint(x: x + dx, y: y)], color, width)
+            let path = NSBezierPath()
+            path.move(to: CGPoint(x: x, y: y + dy))
+            path.appendArc(from: CGPoint(x: x, y: y), to: CGPoint(x: x + dx, y: y), radius: arm * 0.55)
+            path.line(to: CGPoint(x: x + dx, y: y))
+            path.lineWidth = width
+            path.lineCapStyle = .round
+            path.stroke()
         }
-        let dot = rect.width * 0.3
-        box(CGRect(x: rect.midX - dot/2, y: rect.midY - dot/2, width: dot, height: dot), color, dot/2)
+        let dot = max(2.4, rect.width * 0.2)
+        box(CGRect(x: rect.minX - dot*1.5, y: rect.minY - dot*1.5, width: dot, height: dot), color, dot/2)
     }
 
     static func check(_ center: CGPoint, _ color: NSColor) {

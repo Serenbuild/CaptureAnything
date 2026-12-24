@@ -35,7 +35,7 @@ private final class Sidebar: NSView {
         Draw.box(bounds, c.side)
         Draw.box(CGRect(x: Self.width-1, y: 0, width: 1, height: h), c.rule)
         Draw.box(CGRect(x: 23, y: 37, width: 32, height: 32), c.accent, 10)
-        Draw.viewfinder(CGRect(x: 30, y: 44, width: 18, height: 18), c.onAccent)
+        Draw.viewfinder(CGRect(x: 33, y: 47, width: 13, height: 13), c.onAccent)
         Draw.text("capture", 64, 53, 15, c.text, .semibold)
         Draw.text("anything", 64 + Draw.width("capture", 15, .semibold), 53, 15, c.accent, .semibold)
         Draw.text("工作区", 27, 94, 11, c.quiet, .semibold)
@@ -69,7 +69,7 @@ private final class Sidebar: NSView {
                 Draw.line([at(-3, y), at(7, y)], color, 1.5)
                 Draw.box(CGRect(x: p.x-8, y: p.y+y-1.2, width: 2.4, height: 2.4), color, 1.2)
             }
-        case 1: Draw.viewfinder(CGRect(x: p.x-7, y: p.y-7, width: 14, height: 14), color, width: 1.5)
+        case 1: Draw.viewfinder(CGRect(x: p.x-5, y: p.y-5, width: 12, height: 12), color, width: 1.3)
         case 2:
             Draw.box(CGRect(x: p.x-5, y: p.y-8, width: 10, height: 16), color, 2, stroke: 1.4)
             for y in [CGFloat(-3), 1, 5] { Draw.line([at(-2, y), at(2, y)], color, 1.3) }

@@ -1,39 +1,44 @@
 import AppKit
 
-// Render a native rounded viewfinder at each icon size.
+// 与 Seren 其他应用同一套做法：玫红渐变圆角底、白色圆头细线。
+// 主体是取景框，左上角框外放一个淡粉圆点作点缀。
+func rgb(_ hex: Int) -> NSColor {
+    NSColor(srgbRed: CGFloat(hex >> 16 & 255)/255, green: CGFloat(hex >> 8 & 255)/255,
+            blue: CGFloat(hex & 255)/255, alpha: 1)
+}
+
 for base in [16,32,128,256,512] {
     for factor in [1,2] {
         let px = base * factor
-        let size = NSSize(width: px,height: px)
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil,pixelsWide: px,pixelsHigh: px,bitsPerSample: 8,
                                    samplesPerPixel: 4,hasAlpha: true,isPlanar: false,colorSpaceName: .deviceRGB,
                                    bytesPerRow: 0,bitsPerPixel: 0)!
         NSGraphicsContext.saveGraphicsState()
         let g = NSGraphicsContext(bitmapImageRep: rep)!
         NSGraphicsContext.current = g
-        let c = g.cgContext
-        c.clear(CGRect(origin: .zero,size: size))
-        c.scaleBy(x: CGFloat(px)/1024,y: CGFloat(px)/1024)
-        let shell = NSBezierPath(roundedRect: CGRect(x: 92,y: 92,width: 840,height: 840),xRadius: 192,yRadius: 192)
-        let top = NSColor(srgbRed: 0.20,green: 0.22,blue: 0.26,alpha: 1)
-        let bottom = NSColor(srgbRed: 0.045,green: 0.05,blue: 0.065,alpha: 1)
-        NSGradient(starting: bottom,ending: top)!.draw(in: shell,angle: 90)
+        g.cgContext.scaleBy(x: CGFloat(px)/1024,y: CGFloat(px)/1024)
+        let shell = NSBezierPath(roundedRect: CGRect(x: 95,y: 95,width: 834,height: 834),xRadius: 190,yRadius: 190)
+        NSGradient(colorsAndLocations: (rgb(0xE16C94), 0), (rgb(0xD1244F), 0.55), (rgb(0xB91F46), 1))!
+            .draw(in: shell,angle: -60)
+
+        // 小尺寸下细线会发虚，单独加粗。
+        let line: CGFloat = px <= 32 ? 70 : px <= 64 ? 58 : 46
+        let dot: CGFloat = px <= 32 ? 52 : 40
+        let low: CGFloat = 300, high: CGFloat = 724, arm: CGFloat = 124
         NSColor.white.setStroke()
-        c.translateBy(x: 512,y: 512)
-        for _ in 0..<4 {
+        for (x, y, dx, dy) in [(low,low,arm,arm), (high,low,-arm,arm), (low,high,arm,-arm), (high,high,-arm,-arm)] {
             let p = NSBezierPath()
-            p.move(to: CGPoint(x: -258,y: 113))
-            p.line(to: CGPoint(x: -258,y: 177))
-            p.curve(to: CGPoint(x: -177,y: 258),controlPoint1: CGPoint(x: -258,y: 230),controlPoint2: CGPoint(x: -230,y: 258))
-            p.line(to: CGPoint(x: -113,y: 258))
-            p.lineWidth = 58
+            p.move(to: CGPoint(x: x, y: y+dy))
+            p.appendArc(from: CGPoint(x: x, y: y), to: CGPoint(x: x+dx, y: y), radius: 66)
+            p.line(to: CGPoint(x: x+dx, y: y))
+            p.lineWidth = line
             p.lineCapStyle = .round
+            p.lineJoinStyle = .round
             p.stroke()
-            c.rotate(by: .pi/2)
         }
-        let lens = NSBezierPath(ovalIn: NSRect(x: -130,y: -130,width: 260,height: 260))
-        NSGradient(starting: NSColor(srgbRed: 1,green: 0.27,blue: 0.06,alpha: 1),
-                   ending: NSColor(srgbRed: 1,green: 0.71,blue: 0.21,alpha: 1))!.draw(in: lens,angle: 65)
+        rgb(0xFFDBE6).setFill()
+        NSBezierPath(ovalIn: CGRect(x: 228-dot, y: 796-dot, width: 2*dot, height: 2*dot)).fill()
+
         g.flushGraphics()
         NSGraphicsContext.restoreGraphicsState()
         let suffix = factor == 1 ? "" : "@2x"

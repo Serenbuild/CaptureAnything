@@ -2,7 +2,7 @@
 
 Mac 上的截图、取字、长图、录屏工具。全部在本机完成，平时看不见它。
 
-**0.6.3 开发预览 · Apple Silicon 与 Intel（分开打包）· macOS 14 及以上**  
+**0.6.4 开发预览 · Apple Silicon 与 Intel（分开打包）· macOS 14 及以上**  
 Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运行库，无账号、埋点或会员开关。唯一的联网是检查和下载更新。
 
 ## 上手

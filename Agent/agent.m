@@ -111,24 +111,25 @@ static void register_hotkeys(void) {
     [NSUserDefaults.standardUserDefaults setInteger:conflicts forKey:@"hotkeyFailures"];
 }
 
-/* 取景框：四个角加中心圆点。自己画比载入系统符号省内存。 */
+/* 取景框，左上角框外一个小圆点，和应用图标一致。自己画比载入系统符号省内存。 */
 static NSImage *status_icon(void) {
     NSImage *image = [NSImage imageWithSize:NSMakeSize(18, 18) flipped:NO drawingHandler:^BOOL(NSRect rect) {
         (void)rect;
         [NSColor.blackColor set];
         NSBezierPath *corners = [NSBezierPath bezierPath];
-        corners.lineWidth = 1.6;
+        corners.lineWidth = 1.3;
         corners.lineCapStyle = NSLineCapStyleRound;
         corners.lineJoinStyle = NSLineJoinStyleRound;
-        const CGFloat near = 2.5, far = 15.5, arm = 4;
-        const CGFloat xs[] = { near, far }, ys[] = { near, far };
+        const CGFloat xs[] = { 4.4, 16.4 }, ys[] = { 1.6, 13.6 }, arm = 3.5;
         for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) {
+            NSPoint corner = NSMakePoint(xs[i], ys[j]);
+            NSPoint end = NSMakePoint(xs[i] + (i ? -arm : arm), ys[j]);
             [corners moveToPoint:NSMakePoint(xs[i], ys[j] + (j ? -arm : arm))];
-            [corners lineToPoint:NSMakePoint(xs[i], ys[j])];
-            [corners lineToPoint:NSMakePoint(xs[i] + (i ? -arm : arm), ys[j])];
+            [corners appendBezierPathWithArcFromPoint:corner toPoint:end radius:2];
+            [corners lineToPoint:end];
         }
         [corners stroke];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(6.5, 6.5, 5, 5)] fill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1.0, 14.3, 2.7, 2.7)] fill];
         return YES;
     }];
     image.template = YES;
