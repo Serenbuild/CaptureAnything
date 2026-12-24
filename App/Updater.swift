@@ -26,6 +26,14 @@ enum Updater {
     static let feed = URL(string: "https://api.github.com/repos/Serenbuild/CaptureAnything/releases/latest")!
     static let identifier = "com.serenbuild.CaptureAnything"
     static let availableNotice = Notification.Name("com.serenbuild.CaptureAnything.update")
+    /// 每个发布版本带两个安装包，按文件名后缀区分芯片。
+#if arch(arm64)
+    static let suffix = "-apple-silicon.dmg"
+    static let architecture = NSBundleExecutableArchitectureARM64
+#else
+    static let suffix = "-intel.dmg"
+    static let architecture = NSBundleExecutableArchitectureX86_64
+#endif
 
     static var current: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -42,7 +50,7 @@ enum Updater {
               let tag = json["tag_name"] as? String,
               let page = (json["html_url"] as? String).flatMap(URL.init(string:)),
               let assets = json["assets"] as? [[String: Any]],
-              let dmg = assets.first(where: { ($0["name"] as? String)?.hasSuffix(".dmg") == true }),
+              let dmg = assets.first(where: { ($0["name"] as? String)?.hasSuffix(suffix) == true }),
               let url = (dmg["browser_download_url"] as? String).flatMap(URL.init(string:)) else { return nil }
         let digest = (dmg["digest"] as? String).flatMap { $0.hasPrefix("sha256:") ? String($0.dropFirst(7)) : nil }
         return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
@@ -115,6 +123,8 @@ enum Updater {
               info?["CFBundleShortVersionString"] as? String == version,
               newer(version, than: installed) else { throw UpdateError.package }
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+        guard Bundle(url: app)?.executableArchitectures?.contains(NSNumber(value: architecture)) == true
+        else { throw UpdateError.package }
 
         let staging = target.deletingLastPathComponent()
             .appendingPathComponent(".CaptureAnything-update-\(UUID().uuidString).app")

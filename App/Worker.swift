@@ -10,7 +10,13 @@ final class App: NSObject, NSApplicationDelegate {
     private(set) var pins = [Pin]()
     private var library: Library?
     private var about: About?
-    private var hotkeys: HotkeySettings?
+    private var welcome: Welcome?
+    private var permissionGuide: PermissionGuide?
+    private(set) var textResult: TextResult?
+    /// 结果窗口关掉后把焦点交还给它。
+    private var textReturn: NSRunningApplication?
+    /// 刚拿到屏幕权限、而本进程还缓存着旧状态。
+    private var stalePermission = false
     private var toast: NSPanel?
     private var starting = false
     private var tasks = 0
@@ -84,7 +90,8 @@ final class App: NSObject, NSApplicationDelegate {
 
     private var active: Bool {
         starting || tasks > 0 || !overlays.isEmpty || scrolling != nil || recorder != nil ||
-        !editors.isEmpty || !pins.isEmpty || library != nil || about != nil || hotkeys != nil
+        !editors.isEmpty || !pins.isEmpty || library != nil || about != nil ||
+        welcome != nil || permissionGuide != nil || textResult != nil
     }
 
     private func settle() {
@@ -105,35 +112,38 @@ final class App: NSObject, NSApplicationDelegate {
         switch command {
         case "library": showLibrary(); return
         case "about": showAbout(); return
-        case "hotkeys": showHotkeys(); return
+        case "welcome": showWelcome(); return
+        case "settings": showLibrary(); library?.showSettings(); return
         case "autoupdate": checkQuietly(); return
         default: break
         }
-        guard let mode = Mode(rawValue: command) else { return }
-        if let recorder, mode == .record { recorder.finish(); return }
-        if let scrolling {
-            if mode == .scroll { scrolling.finish() } else { notify("请先完成或取消滚动截屏") }
-            return
-        }
-        start(mode)
+        guard command == "capture" else { return }
+        if scrolling != nil { notify("请先完成或取消滚动截屏"); return }
+        start()
     }
 
     // MARK: 框选
 
-    private func start(_ mode: Mode) {
+    private func start() {
         guard !starting, overlays.isEmpty else { return }
         starting = true
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-            let dialog = NSAlert()
-            dialog.messageText = "需要屏幕录制权限"
-            dialog.informativeText = "请在系统设置里允许 CaptureAnything 录制屏幕，然后再按一次快捷键。截图与识别都在本机完成。"
-            dialog.addButton(withTitle: "打开系统设置")
-            dialog.addButton(withTitle: "稍后")
-            NSApp.activate(ignoringOtherApps: true)
-            if dialog.runModal() == .alertFirstButtonReturn { openPrivacy("Privacy_ScreenCapture") }
-            starting = false
-            return
+        if CGPreflightScreenCaptureAccess() || stalePermission { capture(); return }
+        Permission.screen.probe { [weak self] granted in
+            guard let self else { return }
+            if granted {
+                self.stalePermission = true
+                self.capture()
+                return
+            }
+            self.starting = false
+            // 第一次用时回到引导的授权页，之后直接给拖动授权的面板。
+            if !Welcome.done { self.showWelcome(at: Welcome.permissionPage) }
+            else { self.requestPermission(.screen) }
+            self.settle()
         }
+    }
+
+    private func capture() {
         let front = NSWorkspace.shared.frontmostApplication
         previous = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         // 自己的提示条和录屏控件不能进画面；贴图保留。
@@ -152,12 +162,18 @@ final class App: NSObject, NSApplicationDelegate {
                     let source = try await Source.make(screen, excluding: hidden, content: content)
                     shots.append((screen, targets, try await source.capture(), source.scale))
                 }
-                self.present(mode, shots)
-            } catch { self.notify(error.localizedDescription) }
+                self.present(shots)
+            } catch {
+                if self.stalePermission {
+                    // 授权刚生效，换一个新进程就好。
+                    self.notify("授权已生效，请再按一次快捷键")
+                    DispatchQueue.main.asyncAfter(deadline: .now()+1.9) { NSApp.terminate(nil) }
+                } else { self.notify(error.localizedDescription) }
+            }
         }
     }
 
-    private func present(_ mode: Mode, _ shots: [(NSScreen, [Target], CGImage, CGFloat)]) {
+    private func present(_ shots: [(NSScreen, [Target], CGImage, CGFloat)]) {
         let mouse = NSEvent.mouseLocation
         for (screen, windows, image, scale) in shots {
             let panel = OverlayPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -170,7 +186,7 @@ final class App: NSObject, NSApplicationDelegate {
             panel.acceptsMouseMovedEvents = true
             panel.animationBehavior = .none
             panel.setFrame(screen.frame, display: false)
-            let view = OverlayView(size: screen.frame.size, image: image, mode: mode, scale: scale,
+            let view = OverlayView(size: screen.frame.size, image: image, scale: scale,
                                    windows: windows, origin: CGDisplayBounds(screen.displayID).origin)
             view.claimed = { [weak self, weak panel] in
                 // 选区定在一块屏幕上后，其他屏幕的遮罩撤掉。
@@ -204,8 +220,12 @@ final class App: NSObject, NSApplicationDelegate {
     func finish(_ outcome: Outcome?, name: String, screen: NSScreen, area: CGRect?) {
         closeOverlays()
         defer { settle() }
-        // 除了另存为要弹文件面板，其余操作都把焦点还给原来的应用。
-        if case .save? = outcome {} else { restoreFocus() }
+        // 另存为要弹文件面板、取字可能要弹结果窗口，这两种先不交还焦点。
+        switch outcome {
+        case .save?: break
+        case .ocr? where Prefs.textWindow: break
+        default: restoreFocus()
+        }
         guard let outcome else { return }
         switch outcome {
         case .copy(let image): deliver(image, app: name)
@@ -219,7 +239,7 @@ final class App: NSObject, NSApplicationDelegate {
             pin(image, CGRect(x: screen.frame.minX+area.minX, y: screen.frame.maxY-area.maxY,
                               width: area.width, height: area.height))
         case .ocr(let image): readText(image)
-        case .scroll(let area, let image): startScrolling(screen, area, image, app: name)
+        case .scroll(let area, _): startScrolling(screen, area, app: name)
         case .record(let area): startRecording(screen, area, app: name)
         }
     }
@@ -258,14 +278,39 @@ final class App: NSObject, NSApplicationDelegate {
         recognize(image) { result in
             switch result {
             case .success(let text):
-                let preview = text.replacingOccurrences(of: "\n", with: " ")
-                let head = preview.count > 28 ? String(preview.prefix(28)) + "…" : preview
-                self.notify(copyText(text) ? "已复制 \(text.count) 字：\(head)" : "复制失败")
-            case .failure(let error): self.notify(error.localizedDescription)
+                if Prefs.textWindow { self.showText(text) }
+                else {
+                    let preview = text.replacingOccurrences(of: "\n", with: " ")
+                    let head = preview.count > 28 ? String(preview.prefix(28)) + "…" : preview
+                    self.notify(copyText(text) ? "已复制 \(text.count) 字：\(head)" : "复制失败")
+                }
+            case .failure(let error):
+                self.notify(error.localizedDescription)
+                if Prefs.textWindow && self.textResult == nil { self.restoreFocus() }
             }
             self.tasks -= 1
             self.settle()
         }
+    }
+
+    private func showText(_ text: String) {
+        if textResult == nil {
+            let window = TextResult()
+            textReturn = previous
+            window.copied = { [weak self] count in self?.notify("已复制 \(count) 字") }
+            window.closed = { [weak self] in
+                guard let self else { return }
+                self.textResult = nil
+                if let app = self.textReturn, !app.isTerminated {
+                    NSApp.yieldActivation(to: app)
+                    app.activate(options: [])
+                }
+                self.settle()
+            }
+            textResult = window
+        } else if let previous { textReturn = previous }
+        textResult?.show(text)
+        settle()
     }
 
     private func saveAs(_ image: CGImage, app: String, then: (() -> Void)? = nil) {
@@ -320,32 +365,26 @@ final class App: NSObject, NSApplicationDelegate {
         pins.append(pin)
     }
 
-    private func startScrolling(_ screen: NSScreen, _ area: CGRect, _ image: CGImage, app: String) {
-        tasks += 1
-        Task { @MainActor in
-            defer { self.tasks -= 1; self.settle() }
-            do {
-                let source = try await Source.make(screen, excludingSelf: true)
-                let session = try Scrolling(screen: screen, source: source, area: area, image: image)
-                session.done = { [weak self] result, edit in
-                    guard let self else { return }
-                    self.scrolling = nil
-                    switch result {
-                    case .success(let final):
-                        if edit { self.open(final, app: app, screen: screen) }
-                        else {
-                            self.deliver(final, app: app, tag: "长图")
-                            self.notify("长图已复制 · \(final.width) × \(final.height)")
-                        }
-                    case .failure(let error): self.notify(error.localizedDescription)
-                    case .none: break
-                    }
-                    self.settle()
+    private func startScrolling(_ screen: NSScreen, _ area: CGRect, app: String) {
+        let session = Scrolling(screen: screen, area: area)
+        session.needsPermission = { [weak self] in self?.requestPermission(.accessibility) }
+        session.done = { [weak self] result, edit in
+            guard let self else { return }
+            self.scrolling = nil
+            switch result {
+            case .success(let final):
+                if edit { self.open(final, app: app, screen: screen) }
+                else {
+                    self.deliver(final, app: app, tag: "长图")
+                    self.notify("长图已复制 · \(final.width) × \(final.height)")
                 }
-                self.scrolling = session
-                session.start()
-            } catch { self.notify(error.localizedDescription) }
+            case .failure(let error): self.notify(error.localizedDescription)
+            case .none: break
+            }
+            self.settle()
         }
+        scrolling = session
+        session.start()
     }
 
     private func startRecording(_ screen: NSScreen, _ area: CGRect, app: String) {
@@ -399,8 +438,10 @@ final class App: NSObject, NSApplicationDelegate {
                 self?.library = nil
                 self?.windowsChanged()
             }
-            window.shortcuts = { [weak self] in self?.showHotkeys() }
-            window.about = { [weak self] in self?.showAbout() }
+            window.settings.about = { [weak self] in self?.showAbout() }
+            window.settings.guide = { [weak self] in self?.showWelcome(at: 0) }
+            window.settings.permission = { [weak self] in self?.requestPermission($0) }
+            window.settings.quit = { [weak self] in self?.quitAll() }
             window.edit = { [weak self, weak window] url in
                 guard let image = Store.load(url), let screen = window?.window.screen ?? NSScreen.main else {
                     self?.notify("无法打开这个文件")
@@ -413,36 +454,60 @@ final class App: NSObject, NSApplicationDelegate {
                 if let image = Store.load(url) { self?.pinCentered(image) }
                 else { self?.notify("无法打开这个文件") }
             }
-            window.quit = { [weak self] in self?.quitAll() }
             library = window
         }
         windowsChanged()
         library?.show()
     }
 
+    private func showWelcome(at page: Int? = nil) {
+        if welcome == nil {
+            let guide = Welcome(startAt: page)
+            guide.closed = { [weak self] in
+                self?.welcome = nil
+                self?.permissionGuide?.finish(false)
+                self?.windowsChanged()
+            }
+            guide.authorize = { [weak self] in self?.requestPermission(.screen) }
+            welcome = guide
+            if !guide.granted {
+                Permission.screen.probe { [weak guide] granted in if granted { guide?.permissionGranted() } }
+            }
+        } else if let page { welcome?.go(page) }
+        windowsChanged()
+        welcome?.show()
+    }
+
+    func requestPermission(_ permission: Permission) {
+        permissionGuide?.finish(false)
+        let guide = PermissionGuide(permission)
+        guide.closed = { [weak self] granted in
+            guard let self else { return }
+            self.permissionGuide = nil
+            if permission == .accessibility { self.scrolling?.resume(granted: granted) }
+            if granted {
+                if permission == .screen { self.stalePermission = !permission.grantedHere }
+                self.notify("\(permission.title)权限已开启")
+                self.welcome?.permissionGranted()
+                self.welcome?.show()
+            }
+            self.settle()
+        }
+        permissionGuide = guide
+        guide.show()
+        settle()
+    }
+
     /// 有正常窗口时出现在 Dock 和 ⌘Tab 里，全关掉后消失。
     private func windowsChanged() {
-        NSApp.setActivationPolicy(library != nil || about != nil || hotkeys != nil ? .regular : .accessory)
+        NSApp.setActivationPolicy(library != nil || about != nil || welcome != nil
+                                  ? .regular : .accessory)
         settle()
     }
 
     private func quitAll() {
         if fromAgent { kill(getppid(), SIGTERM) }
         NSApp.terminate(nil)
-    }
-
-    private func showHotkeys() {
-        if hotkeys == nil {
-            let window = HotkeySettings()
-            window.closed = { [weak self] in
-                self?.hotkeys = nil
-                self?.library?.reload()
-                self?.windowsChanged()
-            }
-            hotkeys = window
-        }
-        windowsChanged()
-        hotkeys?.show()
     }
 
     private func showAbout() {

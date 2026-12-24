@@ -38,6 +38,8 @@ final class Pin: NSView {
     private var badgeTimer: Timer?
     var zoomFactor: CGFloat { panel.frame.width / natural.width }
 
+    @objc private func recolor() { needsDisplay = true }
+
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var wantsUpdateLayer: Bool { true }
@@ -45,7 +47,7 @@ final class Pin: NSView {
         layer?.contents = image
         layer?.contentsGravity = .resize
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.systemMint.withAlphaComponent(0.8).cgColor
+        layer?.borderColor = Theme.frameColor.withAlphaComponent(0.85).cgColor
     }
 
     /// frame 用屏幕坐标（左下角原点）。超大图片可以用比 natural 小的 frame 打开。
@@ -62,6 +64,7 @@ final class Pin: NSView {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         wantsLayer = true
         autoresizingMask = [.width, .height]
+        NotificationCenter.default.addObserver(self, selector: #selector(recolor), name: Theme.changed, object: nil)
 
         dot.frame = CGRect(x: frame.width - 24, y: frame.height - 24, width: 20, height: 20)
         dot.autoresizingMask = [.minXMargin, .minYMargin]
@@ -161,7 +164,7 @@ final class Pin: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
-        for (title, action) in [("复制图片", #selector(copyImage)), ("识别并复制文字", #selector(readText)),
+        for (title, action) in [("复制图片", #selector(copyImage)), ("识别文字", #selector(readText)),
                                 ("另存为…", #selector(saveImage)), ("原始大小", #selector(reset)),
                                 ("关闭", #selector(closeOne)), ("关闭全部贴图", #selector(closeEvery))] {
             menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self

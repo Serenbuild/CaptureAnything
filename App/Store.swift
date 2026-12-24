@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum Prefs {
-    static let defaults = UserDefaults.standard
+    static var defaults = UserDefaults.standard
     private static func flag(_ key: String, _ fallback: Bool) -> Bool {
         defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
     }
@@ -15,6 +15,11 @@ enum Prefs {
     static var systemAudio: Bool {
         get { flag("systemAudio", false) }
         set { defaults.set(newValue, forKey: "systemAudio") }
+    }
+    /// 取字后先弹出结果窗口；关掉后直接复制。
+    static var textWindow: Bool {
+        get { flag("textWindow", true) }
+        set { defaults.set(newValue, forKey: "textWindow") }
     }
 }
 

@@ -15,13 +15,23 @@ private final class ToolButton: NSView {
     var dot: CGFloat?
     var press: ((ToolbarAction) -> Void)?
     var hover: ((String?) -> Void)?
+    private let caption: String
     private var inside = false { didSet { needsDisplay = true } }
 
-    init(_ action: ToolbarAction, symbol: String, hint: String, side: CGFloat = 30) {
+    private var captionAttributes: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
+         .foregroundColor: enabled ? NSColor.white : NSColor.white.withAlphaComponent(0.28)]
+    }
+
+    init(_ action: ToolbarAction, symbol: String, hint: String, side: CGFloat = 30, caption: String = "") {
         self.action = action
         self.symbol = symbol
         self.hint = hint
+        self.caption = caption
         super.init(frame: CGRect(x: 0, y: 0, width: side, height: side))
+        if !caption.isEmpty {
+            frame.size.width = side + ceil((caption as NSString).size(withAttributes: captionAttributes).width) + 4
+        }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self))
     }
@@ -51,7 +61,7 @@ private final class ToolButton: NSView {
             return
         }
         var color: NSColor = .white
-        if action == .confirm { color = .systemMint }
+        if action == .confirm { color = Theme.frameColor.luminance < 0.3 ? .white : Theme.frameColor }
         if action == .close { color = .systemRed }
         if !enabled { color = NSColor.white.withAlphaComponent(0.28) }
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
@@ -59,7 +69,13 @@ private final class ToolButton: NSView {
         guard let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: hint)?
             .withSymbolConfiguration(config) else { return }
         let size = icon.size
-        icon.draw(in: CGRect(x: bounds.midX-size.width/2, y: bounds.midY-size.height/2,
+        let middle = caption.isEmpty ? bounds.midX : 15
+        if !caption.isEmpty {
+            let text = (caption as NSString).size(withAttributes: captionAttributes)
+            (caption as NSString).draw(at: CGPoint(x: 27, y: bounds.midY-text.height/2),
+                                       withAttributes: captionAttributes)
+        }
+        icon.draw(in: CGRect(x: middle-size.width/2, y: bounds.midY-size.height/2,
                              width: size.width, height: size.height),
                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
@@ -78,7 +94,8 @@ final class Toolbar: NSView {
     // 按钮间隙里的点击不能落到下面的选区上。
     override func mouseDown(with event: NSEvent) {}
 
-    init() {
+    /// textKey 是用户给取字设的快捷键，没设时为空。
+    init(textKey: String) {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor(white: 0.11, alpha: 0.96).cgColor
@@ -105,9 +122,10 @@ final class Toolbar: NSView {
         add(ToolButton(.redo, symbol: "arrow.uturn.forward", hint: "重做  ⇧⌘Z"))
         gap()
         add(ToolButton(.mask, symbol: "eye.slash", hint: "自动打码  M"))
-        add(ToolButton(.ocr, symbol: "text.viewfinder", hint: "识别并复制文字  O"))
-        add(ToolButton(.scroll, symbol: "arrow.up.and.down.text.horizontal", hint: "滚动长截图  L"))
-        add(ToolButton(.record, symbol: "record.circle", hint: "录制此区域  R"))
+        add(ToolButton(.ocr, symbol: "text.viewfinder",
+                       hint: "识别文字  " + (textKey.isEmpty ? "O" : "O 或 \(textKey)"), caption: "取字"))
+        add(ToolButton(.scroll, symbol: "arrow.up.and.down.text.horizontal", hint: "滚动长截图  L", caption: "长图"))
+        add(ToolButton(.record, symbol: "record.circle", hint: "录制此区域  R", caption: "录屏"))
         add(ToolButton(.pin, symbol: "pin", hint: "钉在屏幕上  P"))
         add(ToolButton(.save, symbol: "square.and.arrow.down", hint: "另存为  ⌘S"))
         gap()

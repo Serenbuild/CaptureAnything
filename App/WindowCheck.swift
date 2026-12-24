@@ -44,7 +44,7 @@ func checkOverlay() throws {
     precondition(windows.map(\.name) == ["示例应用", "背景应用"], "window filtering")
     precondition(windows[0].rect == CGRect(x: 100, y: 100, width: 550, height: 320), "display-local geometry")
 
-    let view = OverlayView(size: size, image: image, mode: .capture, scale: 2, windows: windows, origin: .zero)
+    let view = OverlayView(size: size, image: image, scale: 2, windows: windows, origin: .zero)
     let panel = OverlayPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
                              backing: .buffered, defer: false)
     panel.contentView = view
@@ -168,9 +168,13 @@ func checkOverlay() throws {
     precondition(worker.pins.isEmpty, "close all")
     try checkHotkeys()
     try checkUpdater()
+    try checkOnboarding()
+    try checkDesign()
+    try checkTextResult()
+    try checkScrolling()
     precondition(TextReader.narrow("handle（_id：7）->Bool") == "handle(_id:7)->Bool" &&
                  TextReader.narrow("注意（重要）：见下") == "注意（重要）：见下", "punctuation width")
-    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings and updater")
+    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings, updater, onboarding, themes, text result and scrolling capture")
 }
 
 // 快捷键：录入、校验、停用、恢复默认。用独立的偏好域，不影响用户设置。
@@ -178,8 +182,9 @@ func checkHotkeys() throws {
     let suite = "capture-test-\(UUID().uuidString)"
     Hotkeys.store = UserDefaults(suiteName: suite)!
     defer { Hotkeys.store.removePersistentDomain(forName: suite); Hotkeys.store = .standard }
-    precondition(Hotkeys.label(for: "capture") == "⌥⌘A" && Hotkeys.label(for: "record") == "⌥⌘R", "defaults")
-    let settings = HotkeySettings()
+    precondition(Hotkeys.label(for: "capture") == "⌥⌘A" && Hotkeys.label(for: "ocr") == "⌥⌘O", "defaults")
+    precondition(Hotkeys.actions.prefix(Hotkeys.globalCount).map(\.id) == ["capture", "library"], "only two global keys")
+    let settings = HotkeyRecorder()
     func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
         var raw = CGEventFlags()
@@ -196,19 +201,18 @@ func checkHotkeys() throws {
     precondition(settings.recording == 0, "common shortcut refused")
     press(1, [.control, .shift])               // ⌃⇧S
     precondition(settings.recording == nil && Hotkeys.label(for: "capture") == "⌃⇧S", "record combo")
-    precondition(settings.title(at: 0).hasSuffix("⌃⇧S"), "button shows it")
-    settings.record(1)
+    settings.record(2)
     press(1, [.control, .shift])
-    precondition(settings.recording == 1 && Hotkeys.label(for: "ocr") == "⌥⌘O", "duplicate refused")
+    precondition(settings.recording == 2 && Hotkeys.label(for: "ocr") == "⌥⌘O", "duplicate refused")
     press(122)                                 // F1 单独使用
     precondition(Hotkeys.label(for: "ocr") == "F1", "function key")
-    settings.record(2); press(51)              // Delete：停用
-    precondition(Hotkeys.get("scroll") == .off && Hotkeys.label(for: "scroll").isEmpty, "disable")
-    settings.record(3); press(53)              // Esc：取消
-    precondition(settings.recording == nil && Hotkeys.label(for: "record") == "⌥⌘R", "cancel")
+    settings.record(1); press(51)              // Delete：停用
+    precondition(Hotkeys.get("library") == .off && Hotkeys.label(for: "library").isEmpty, "disable")
+    settings.record(0); press(53)              // Esc：取消
+    precondition(settings.recording == nil && Hotkeys.label(for: "capture") == "⌃⇧S", "cancel")
     for action in Hotkeys.actions { Hotkeys.set(action.id, nil) }
-    precondition(Hotkeys.label(for: "capture") == "⌥⌘A" && Hotkeys.label(for: "scroll") == "⌥⌘L", "restore")
-    settings.window.close()
+    precondition(Hotkeys.label(for: "capture") == "⌥⌘A" && Hotkeys.label(for: "library") == "⌥⌘E", "restore")
+    settings.stop()
 }
 
 // 更新：用本地的假发布信息和现做的安装包走完检查、下载校验、替换。
@@ -238,7 +242,11 @@ func checkUpdater() throws {
 
     func feed(_ digest: String) throws -> URL {
         let json: [String: Any] = ["tag_name": "v9.9.9", "body": "notes", "html_url": "https://example.invalid/r",
-            "assets": [["name": "x.dmg", "browser_download_url": dmg.absoluteString, "digest": "sha256:" + digest]]]
+            // 另一种芯片的包排在前面，必须被忽略。
+            "assets": [["name": "x" + (Updater.suffix == "-intel.dmg" ? "-apple-silicon.dmg" : "-intel.dmg"),
+                        "browser_download_url": "https://example.invalid/wrong.dmg", "digest": "sha256:0"],
+                       ["name": "x" + Updater.suffix, "browser_download_url": dmg.absoluteString,
+                        "digest": "sha256:" + digest]]]
         let url = root.appendingPathComponent("\(UUID().uuidString).json")
         try JSONSerialization.data(withJSONObject: json).write(to: url)
         return url
@@ -254,7 +262,7 @@ func checkUpdater() throws {
     precondition(Updater.newer("0.10.0", than: "0.9.1") && !Updater.newer("0.3.0", than: "0.3.0"), "version order")
     let good = try feed(digest), bad = try feed(String(repeating: "0", count: 64))
     let found = try wait { try await Updater.check(from: good, installed: "0.3.0") }.get()!
-    precondition(found.version == "9.9.9" && found.sha256 == digest, "parse release")
+    precondition(found.version == "9.9.9" && found.sha256 == digest && found.asset == dmg, "asset for this chip")
     let latest = try wait { try await Updater.check(from: good, installed: "9.9.9") }.get()
     precondition(latest == nil, "up to date")
     let tampered = try wait { try await Updater.check(from: bad, installed: "0.3.0") }.get()!
@@ -273,4 +281,349 @@ func checkUpdater() throws {
     let about = About()
     precondition(about.version.stringValue.contains(Updater.current), "about version")
     about.window.close()
+}
+
+// 引导与授权面板：翻页、跳过、续接，拖动内容是应用本身，授权探针能运行。
+func checkOnboarding() throws {
+    let suite = "capture-test-\(UUID().uuidString)"
+    Welcome.store = UserDefaults(suiteName: suite)!
+    defer { Welcome.store.removePersistentDomain(forName: suite); Welcome.store = .standard }
+    let app = URL(fileURLWithPath: "/Applications/CaptureAnything.app")
+    func render(_ window: NSWindow, _ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"],
+              let view = window.contentView else { return }
+        // 离屏渲染没有窗口底色，固定成浅色外观避免白字白底。
+        window.appearance = NSAppearance(named: .aqua)
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.white.cgColor
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
+    }
+    precondition(!Welcome.done, "fresh install shows the guide")
+    let guide = Welcome(app: app)
+    precondition(guide.page == 0, "starts at the beginning")
+    for page in 0..<Welcome.pageCount {
+        guide.go(page)
+        try render(guide.window, "welcome-\(page).png")
+    }
+    guide.go(Welcome.permissionPage)
+    // 模拟系统要求重开应用：窗口没有被用户关闭，下次从授权页继续。
+    let resumed = Welcome(app: app)
+    precondition(resumed.page == Welcome.permissionPage && !Welcome.done, "resume after relaunch")
+    var closed = false
+    resumed.closed = { closed = true }
+    resumed.skip()
+    precondition(closed && Welcome.done, "skip ends the guide")
+    precondition(Welcome.temporary(URL(fileURLWithPath: "/Volumes/CaptureAnything/CaptureAnything.app")) &&
+                 !Welcome.temporary(app), "disk image detection")
+
+    let permission = PermissionGuide(.screen, app: app)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.writeObjects([permission.drag.writer])
+    let dragged = board.readObjects(forClasses: [NSURL.self])?.first as? URL
+    precondition(dragged?.standardizedFileURL.path == app.path, "drag carries the app bundle")
+    try render(permission.panel, "permission.png")
+    let screen = CGRect(x: 0, y: 0, width: 1440, height: 870)
+    let below = PermissionGuide.origin(below: CGRect(x: 300, y: 100, width: 700, height: 500),
+                                       size: CGSize(width: 420, height: 190), screen: screen, primaryHeight: 900)
+    precondition(below == CGPoint(x: 560, y: 102), "panel sits under System Settings, got \(below)")
+    let crowded = PermissionGuide.origin(below: CGRect(x: 300, y: 100, width: 700, height: 760),
+                                         size: CGSize(width: 420, height: 190), screen: screen, primaryHeight: 900)
+    precondition(crowded.y == 52, "stays on screen when there is no room below")
+
+    var answered: Bool?
+    Permission.screen.probe { answered = $0 }
+    let began = Date()
+    while answered == nil && Date().timeIntervalSince(began) < 10 {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+    precondition(answered != nil, "permission probe answers")
+}
+
+// 外观：四款皮肤、框选颜色、主窗口的两个页面。用独立偏好域。
+func checkDesign() throws {
+    let suite = "capture-test-\(UUID().uuidString)"
+    let real = Store.root
+    Theme.store = UserDefaults(suiteName: suite)!
+    Store.root = FileManager.default.temporaryDirectory.appendingPathComponent("capture-design-\(UUID().uuidString)")
+    defer {
+        Theme.store.removePersistentDomain(forName: suite); Theme.store = .standard
+        try? FileManager.default.removeItem(at: Store.root); Store.root = real
+    }
+    precondition(Theme.skin == .rose && Theme.frameChoice == nil && Theme.frameColor.hex == 0xd1244f, "defaults")
+    for (i, name) in ["周报 浏览器", "会议纪要", "设计稿"].enumerated() {
+        let c = bitmap(640, 400)!
+        c.setFillColor(rgb([0xfff0f5, 0xe5f3fa, 0xe5f5ee][i]).cgColor); c.fill(CGRect(x: 0, y: 0, width: 640, height: 400))
+        c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(x: 60, y: 60, width: 520, height: 260))
+        try Store.save(png(c.makeImage()!), app: name, tag: i == 2 ? "长图" : "")
+    }
+    let library = Library()
+    func render(_ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"],
+              let view = library.window.contentView else { return }
+        // 缩略图在后台生成，渲染前等一下。
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
+    }
+    library.window.contentView?.layoutSubtreeIfNeeded()
+    precondition(library.shown.count == 3, "library lists files")
+
+    // 侧栏和设置页用合成的鼠标事件走一遍点击路径。
+    library.window.makeKeyAndOrderFront(nil)
+    RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    let root = library.window.contentView!
+    func click(_ view: NSView, _ point: CGPoint) {
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                               windowNumber: library.window.windowNumber, context: nil, eventNumber: 0,
+                               clickCount: 1, pressure: 1)!
+        }
+        // 测试进程不是前台应用，window.sendEvent 会把首击当作激活窗口；直接交给命中的视图，走响应链。
+        let target = root.superview!.hitTest(view.convert(point, to: nil))!
+        target.mouseDown(with: event(.leftMouseDown))
+    }
+    let grid = root.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSCollectionView }.first!
+    // 列表点选依赖 key 窗口，测试进程拿不到，这里只验证选中后的外观。
+    grid.selectionIndexPaths = [IndexPath(item: 0, section: 0)]
+    try render("library-selected.png")
+    let sidebar = root.subviews.first { $0.frame.width == 198 }!
+    click(sidebar, CGPoint(x: 80, y: 199))
+    precondition(library.filter == 2, "clicking the sidebar filters")
+    click(sidebar, CGPoint(x: 80, y: sidebar.bounds.height - 35))
+    precondition(library.showingSettings, "clicking 设置 opens the page")
+    try render("settings-click.png")
+    // 点击区域在绘制时登记，离屏的测试窗口要先画一遍。
+    library.settings.cacheDisplay(in: library.settings.bounds,
+                                  to: library.settings.bitmapImageRepForCachingDisplay(in: library.settings.bounds)!)
+    let width = library.settings.bounds.width
+    let tile = (width - 90) / 4
+    click(library.settings, CGPoint(x: 30 + 3*(tile + 10) + tile/2, y: 88))
+    precondition(Theme.skin == .pine, "clicking a skin card applies it")
+    Theme.skin = .rose
+    library.showLibrary()
+    library.choose(2); precondition(library.shown.count == 1 && library.filter == 2, "long screenshot filter")
+    library.choose(0)
+    try render("library.png")
+    library.showSettings()
+    precondition(library.showingSettings, "settings page")
+    try render("settings.png")
+    if let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"],
+       let rep = library.settings.bitmapImageRepForCachingDisplay(in: library.settings.bounds) {
+        library.settings.cacheDisplay(in: library.settings.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("settings-full.png"))
+    }
+    library.window.setContentSize(library.window.minSize)
+    try render("settings-min.png")
+    library.settings.activate("frame:\(0x007aff)")
+    precondition(Theme.frameColor.hex == 0x007aff, "preset frame colour")
+    Theme.frameChoice = NSColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 1).hex
+    precondition(Theme.frameColor.hex == 0x336699, "custom frame colour")
+    library.settings.activate("frame:auto")
+    library.settings.activate("skin:pine")
+    precondition(Theme.skin == .pine && Theme.frameColor.hex == 0x16745c, "frame follows the skin")
+    library.settings.activate("skin:monochrome")
+    precondition(library.window.appearance?.name == .darkAqua, "dark skin restyles the window")
+    try render("settings-dark.png")
+    library.choose(0)
+    precondition(!library.showingSettings, "back to the library")
+    library.window.close()
+}
+
+// 取字：弹窗可改可复制；勾选后直接复制；设置里能改回来。
+func checkTextResult() throws {
+    let suite = "capture-test-\(UUID().uuidString)"
+    let store = UserDefaults(suiteName: suite)!
+    let saved = (Prefs.defaults, clipboard)
+    Prefs.defaults = store
+    clipboard = NSPasteboard.withUniqueName()
+    defer {
+        clipboard.releaseGlobally()
+        (Prefs.defaults, clipboard) = saved
+        store.removePersistentDomain(forName: suite)
+    }
+    func wait(_ what: String, _ done: () -> Bool) {
+        let limit = Date().addingTimeInterval(8)
+        while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        precondition(done(), what)
+    }
+    let c = bitmap(900, 220)!
+    c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 900, height: 220))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+    ("取字结果示例 Capture 2026" as NSString).draw(at: CGPoint(x: 40, y: 80), withAttributes:
+        [.font: NSFont.systemFont(ofSize: 48), .foregroundColor: NSColor.black])
+    NSGraphicsContext.restoreGraphicsState()
+    let image = c.makeImage()!
+
+    let app = App()
+    app.exitsWhenIdle = false
+    precondition(Prefs.textWindow, "popup is the default")
+    app.finish(.ocr(image), name: "", screen: NSScreen.main!, area: nil)
+    wait("popup appears") { app.textResult != nil }
+    let result = app.textResult!
+    precondition(result.field.string.contains("2026"), "recognized text is shown")
+    precondition(clipboard.string(forType: .string) == nil, "nothing is copied before the user asks")
+    if let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"], let view = result.window.contentView,
+       let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("text-result.png"))
+    }
+    result.field.string = "改过的文字"
+    result.copy.performClick(nil)
+    precondition(clipboard.string(forType: .string) == "改过的文字", "copy takes the edited text")
+    precondition(app.textResult == nil, "window closes after copying")
+
+    app.finish(.ocr(image), name: "", screen: NSScreen.main!, area: nil)
+    wait("popup appears again") { app.textResult != nil }
+    app.textResult!.skip.performClick(nil)
+    precondition(!Prefs.textWindow, "checkbox is remembered")
+    app.textResult!.close()
+
+    clipboard.clearContents()
+    app.finish(.ocr(image), name: "", screen: NSScreen.main!, area: nil)
+    wait("direct copy") { clipboard.string(forType: .string)?.contains("2026") == true }
+    precondition(app.textResult == nil, "no popup once skipped")
+
+    // 取字键由框选界面自己接收：用 ⌃2 这种组合，确认它不会被当成数字 2 切换工具。
+    let keys = Hotkeys.store
+    Hotkeys.store = store
+    defer { Hotkeys.store = keys }
+    Hotkeys.set("ocr", Hotkey(code: 19, mods: Hotkeys.carbon(.control), key: "2"))
+    func overlay() -> (OverlayPanel, OverlayView, () -> Outcome?) {
+        let size = CGSize(width: 450, height: 110)
+        let view = OverlayView(size: size, image: image, scale: 2,
+                               windows: [Target(rect: CGRect(origin: .zero, size: size), name: "示例", pid: 0)],
+                               origin: .zero)
+        let panel = OverlayPanel(contentRect: CGRect(origin: .zero, size: size),
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = view
+        var outcome: Outcome?
+        view.done = { outcome = $0 }
+        return (panel, view, { outcome })
+    }
+    func control2(_ panel: NSPanel) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0,
+                         windowNumber: panel.windowNumber, context: nil, characters: "2",
+                         charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19)!
+    }
+    func textSize(_ outcome: Outcome?) -> [Int] {
+        if case .ocr(let part)? = outcome { return [part.width, part.height] }
+        return []
+    }
+    let (framed, view, result1) = overlay()
+    view.select(CGRect(x: 10, y: 10, width: 200, height: 60))
+    precondition(view.toolbar != nil && result1() == nil, "framing alone only shows the toolbar")
+    view.keyDown(with: control2(framed))
+    precondition(textSize(result1()) == [400, 120] && view.canvas?.tool == nil, "⌃2 reads the selection")
+    let (again, second, result2) = overlay()
+    second.select(CGRect(x: 10, y: 10, width: 200, height: 60))
+    precondition(second.performKeyEquivalent(with: control2(again)) && textSize(result2()) == [400, 120],
+                 "key equivalent path")
+    let (hovering, hovered, result3) = overlay()
+    hovered.track(CGPoint(x: 100, y: 50))
+    hovered.keyDown(with: control2(hovering))
+    precondition(textSize(result3()) == [900, 220], "without a click it reads the highlighted target")
+
+    let page = SettingsPage(frame: .zero)
+    page.activate("textWindow")
+    precondition(Prefs.textWindow, "settings can turn the popup back on")
+}
+
+// 长截图：用带吸顶导航和固定侧栏的模拟页面走一遍自动滚动。
+func checkScrolling() throws {
+    let width = 480, height = 600, header = 90, side = 110, total = 2400
+    let page = bitmap(width, total)!
+    var seed: UInt64 = 11
+    func next(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1; return Int((seed >> 33) % UInt64(n)) }
+    page.setFillColor(CGColor(gray: 1, alpha: 1)); page.fill(CGRect(x: 0, y: 0, width: width, height: total))
+    for y in stride(from: 4, to: total - 14, by: 14) {
+        var x = side + 16
+        while x < width - 40 {
+            let w = 6 + next(40)
+            if next(3) > 0 {
+                page.setFillColor(CGColor(gray: CGFloat(next(6))/10, alpha: 1))
+                page.fill(CGRect(x: x, y: y, width: w, height: 4 + next(7)))
+            }
+            x += w + 6
+        }
+    }
+    let content = page.makeImage()!
+    var offset = 0
+    let bottom = total - (height - header)
+    func viewport() -> CGImage {
+        let c = bitmap(width, height)!
+        // 位图坐标从下往上：正文在下，吸顶导航在上，侧栏固定。
+        let part = content.cropping(to: CGRect(x: 0, y: offset, width: width, height: height - header))!
+        c.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height - header))
+        c.setFillColor(CGColor(gray: 0.95, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: side, height: height - header))
+        c.setFillColor(CGColor(gray: 0.3, alpha: 1))
+        for i in 0..<12 { c.fill(CGRect(x: 12, y: 20 + i*36, width: 60 + (i*17) % 30, height: 8)) }
+        c.setFillColor(CGColor(red: 0.1, green: 0.2, blue: 0.4, alpha: 1))
+        c.fill(CGRect(x: 0, y: height - header, width: width, height: header))
+        c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(x: 30, y: height - 55, width: 200, height: 14))
+        return c.makeImage()!
+    }
+    func wait(_ what: String, _ done: () -> Bool) {
+        let limit = Date().addingTimeInterval(30)
+        while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+        precondition(done(), what)
+    }
+    let screen = NSScreen.main!
+    let area = CGRect(x: 100, y: 100, width: CGFloat(width), height: CGFloat(height))
+    let session = Scrolling(screen: screen, area: area)
+    session.shows = false
+    session.grab = { viewport() }
+    var allowed = false, asked = false
+    session.permitted = { allowed }
+    session.needsPermission = { asked = true }
+    var mouse = CGPoint(x: session.region.midX, y: session.region.midY)
+    session.pointer = { mouse }
+    session.movePointer = { _ in mouse = CGPoint(x: session.region.midX, y: session.region.midY) }
+    session.scroll = { offset = min(max(offset + Int($0.rounded()), 0), bottom) }
+    var output: CGImage?
+    session.done = { result, _ in if case .success(let image)? = result { output = image } }
+    session.start()
+    wait("first frame") { session.rows == height }
+
+    session.toggleAuto()
+    precondition(asked && !session.auto && offset == 0, "asks for permission before posting events")
+    allowed = true
+    session.resume(granted: true)
+    session.toggleAuto()
+    precondition(session.auto, "auto scroll starts")
+    wait("first step") { session.rows > height }
+    mouse = CGPoint(x: session.region.maxX + 200, y: session.region.midY)
+    wait("moving the pointer away pauses") { !session.auto }
+    mouse = CGPoint(x: session.region.midX, y: session.region.midY)
+    // 手动滚一段，会话照常拼接。
+    let before = session.rows
+    offset = min(offset + 150, bottom)
+    wait("manual scrolling is stitched") { session.rows == before + 150 }
+    session.toggleAuto()
+    wait("auto scroll stops at the bottom") { session.reachedBottom }
+    precondition(offset == bottom && session.rows == total + header, "every row is captured once")
+    session.finish()
+    wait("result delivered") { output != nil }
+    precondition(output!.width == width && output!.height == total + header, "long screenshot size")
+    // 正文部分应与原页面逐像素一致（侧栏除外）。
+    let expected = content.cropping(to: CGRect(x: side, y: 0, width: width - side, height: total))!
+    let actual = output!.cropping(to: CGRect(x: side, y: header, width: width - side, height: total))!
+    func bytes(_ image: CGImage) -> [UInt8] {
+        let c = bitmap(image.width, image.height)!
+        c.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Array(UnsafeBufferPointer(start: c.data!.assumingMemoryBound(to: UInt8.self),
+                                         count: c.bytesPerRow * image.height))
+    }
+    precondition(bytes(expected) == bytes(actual), "stitched content matches the page")
+    print("PASS: long screenshot, sticky header and sidebar, auto and manual scrolling")
 }

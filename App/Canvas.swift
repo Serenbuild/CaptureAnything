@@ -228,12 +228,12 @@ final class Canvas: NSView, NSTextFieldDelegate {
             let dash = NSBezierPath(rect: r.insetBy(dx: -m.line, dy: -m.line))
             dash.lineWidth = 1/zoom
             dash.setLineDash([4/zoom, 3/zoom], count: 2, phase: 0)
-            NSColor.systemMint.setStroke()
+            Theme.frameColor.setStroke()
             dash.stroke()
         }
         for (i, r) in candidates.enumerated() {
             if !skipped.contains(i) { Mark.cover(r).draw() }
-            (skipped.contains(i) ? NSColor.systemOrange : NSColor.systemMint).setStroke()
+            (skipped.contains(i) ? NSColor.systemOrange : Theme.frameColor).setStroke()
             let outline = NSBezierPath(rect: r)
             outline.lineWidth = 2/zoom
             outline.stroke()

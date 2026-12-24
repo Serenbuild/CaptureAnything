@@ -10,15 +10,21 @@ struct Hotkey: Equatable {
 }
 
 /// 快捷键配置存在应用的偏好设置里，常驻进程读取同一份。
-/// 默认值要和 Agent/agent.m 里的表保持一致。
+/// 全局快捷键只有前 globalCount 项，默认值要和 Agent/agent.m 里的表保持一致；
+/// 之后的项只在截图框选界面里生效，不注册到系统。
 enum Hotkeys {
     static let actions: [(id: String, title: String, code: Int, key: String)] = [
         ("capture", "截图", kVK_ANSI_A, "a"),
-        ("ocr", "取字并复制", kVK_ANSI_O, "o"),
-        ("scroll", "滚动长截图", kVK_ANSI_L, "l"),
-        ("record", "录屏 / 停止录屏", kVK_ANSI_R, "r"),
         ("library", "打开截图库", kVK_ANSI_E, "e"),
+        ("ocr", "取字（仅框选时）", kVK_ANSI_O, "o"),
     ]
+    static let globalCount = 2
+
+    /// 这次按键是否就是某项配置的组合。
+    static func matches(_ id: String, _ event: NSEvent) -> Bool {
+        let key = get(id)
+        return key.code == Int(event.keyCode) && key.mods == carbon(event.modifierFlags)
+    }
     static let reloadNotice = Notification.Name("com.serenbuild.CaptureAnything.hotkeys.reload")
     static let suspendNotice = Notification.Name("com.serenbuild.CaptureAnything.hotkeys.suspend")
     static var store = UserDefaults.standard

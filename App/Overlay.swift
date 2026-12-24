@@ -1,17 +1,5 @@
 import AppKit
 
-enum Mode: String {
-    case capture, ocr, scroll, record
-    var title: String {
-        switch self {
-        case .capture: return "截图"
-        case .ocr: return "取字"
-        case .scroll: return "滚动长截图"
-        case .record: return "录屏"
-        }
-    }
-}
-
 enum Outcome {
     case copy(CGImage), save(CGImage), pin(CGImage), ocr(CGImage)
     case scroll(CGRect, CGImage), record(CGRect)
@@ -32,7 +20,6 @@ private final class Shade: NSView {
 
 final class OverlayView: NSView {
     let image: CGImage
-    let mode: Mode
     let scale: CGFloat
     let windows: [Target]
     let origin: CGPoint
@@ -63,9 +50,8 @@ final class OverlayView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var wantsUpdateLayer: Bool { true }
 
-    init(size: CGSize, image: CGImage, mode: Mode, scale: CGFloat, windows: [Target], origin: CGPoint) {
+    init(size: CGSize, image: CGImage, scale: CGFloat, windows: [Target], origin: CGPoint) {
         self.image = image
-        self.mode = mode
         self.scale = scale
         self.windows = windows
         self.origin = origin
@@ -149,12 +135,6 @@ final class OverlayView: NSView {
         claimed?()
         selection = area
         hover = nil
-        switch mode {
-        case .capture: break
-        case .ocr: done?(.ocr(detached(part))); return
-        case .scroll: done?(.scroll(area, detached(part))); return
-        case .record: done?(.record(area)); return
-        }
         let canvas = Canvas(image: part, scale: scale)
         canvas.zoom = 1/scale
         canvas.tool = nil
@@ -164,15 +144,26 @@ final class OverlayView: NSView {
         canvas.changed = { [weak self] in self?.refresh() }
         addSubview(canvas, positioned: .below, relativeTo: shade)
         self.canvas = canvas
-        let bar = Toolbar()
+        let bar = Toolbar(textKey: Hotkeys.label(for: "ocr"))
         bar.press = { [weak self] in self?.perform($0) }
         addSubview(bar)
         toolbar = bar
-        status = "回车或双击复制 · 拖动可移动 · 右键重选"
+        status = idleStatus
         place()
         refresh()
         window?.makeFirstResponder(self)
         window?.invalidateCursorRects(for: self)
+    }
+
+    private let idleStatus = "回车复制图片 · 其他操作点上面的按钮 · 右键重选"
+
+    /// 取字不是另一套框选：对当前选区继续操作；还没点定时用正在高亮的那一块。
+    func extractText() {
+        if selection == nil {
+            guard start == nil, let hover else { return }
+            select(hover)
+        }
+        perform(.ocr)
     }
 
     private func place() {
@@ -229,7 +220,7 @@ final class OverlayView: NSView {
         case .tool(let t):
             canvas.tool = t
             status = t.map { $0 == .text ? "点击输入文字 · 双击已有文字修改" : "拖动绘制 · 点已有标注可拖动 · Delete 删除" }
-                ?? "回车或双击复制 · 拖动可移动 · 右键重选"
+                ?? idleStatus
             if let t, t == .mask { status = "实色遮挡会盖在最上层" }
         case .color(let i): colorIndex = i; canvas.ink = palette[i]
         case .width(let i): widthIndex = i; canvas.thickness = [2, 3, 5][i]
@@ -391,7 +382,7 @@ final class OverlayView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        if selection != nil && mode == .capture { reselect() } else { done?(nil) }
+        if selection != nil { reselect() } else { done?(nil) }
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -408,6 +399,8 @@ final class OverlayView: NSView {
     // MARK: 键盘
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // 带修饰键的取字组合先于其他处理，正在输入标注文字时也有效。
+        if Hotkeys.matches("ocr", event) { extractText(); return true }
         guard event.modifierFlags.contains(.command),
               !(window?.firstResponder is NSTextView) else { return super.performKeyEquivalent(with: event) }
         switch event.charactersIgnoringModifiers?.lowercased() {
@@ -423,6 +416,7 @@ final class OverlayView: NSView {
     override func keyDown(with event: NSEvent) {
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if event.keyCode == 53 { done?(nil); return }
+        if Hotkeys.matches("ocr", event) { extractText(); return }
         if selection == nil {
             switch event.keyCode {
             case 49: select(bounds)                       // 空格：整屏
@@ -476,28 +470,35 @@ final class OverlayView: NSView {
         if let focus { path.append(NSBezierPath(rect: focus)) }
         path.fill()
         guard let focus else { return }
-        NSColor.systemMint.setStroke()
+        let tint = Theme.frameColor
         let outline = NSBezierPath(rect: focus.insetBy(dx: -0.5, dy: -0.5))
-        outline.lineWidth = selection == nil && !dragged ? 3 : 1.5
+        let weight: CGFloat = selection == nil && !dragged ? 3 : 1.5
+        // 外圈一道深色描边，浅色画面上配浅色边框也能看清。
+        NSColor.black.withAlphaComponent(0.35).setStroke()
+        outline.lineWidth = weight + 2
+        outline.stroke()
+        tint.setStroke()
+        outline.lineWidth = weight
         outline.stroke()
         if selection != nil && canvas?.reviewing != true {
             for h in handles(focus) {
                 let dot = NSBezierPath(ovalIn: CGRect(x: h.x-4, y: h.y-4, width: 8, height: 8))
-                NSColor.white.setFill(); dot.fill()
-                NSColor.systemMint.setStroke(); dot.lineWidth = 1.5; dot.stroke()
+                tint.setFill(); dot.fill()
+                (tint.luminance > 0.7 ? NSColor.black : NSColor.white).setStroke()
+                dot.lineWidth = 1.5; dot.stroke()
             }
         }
         var label = "\(Int((focus.width*scale).rounded())) × \(Int((focus.height*scale).rounded()))"
         if selection == nil {
             if !dragged { label = "\(hoverName)  ·  " + label }
-            if mode != .capture { label = "\(mode.title)  ·  " + label }
         }
         let y = focus.minY > 30 ? focus.minY - 26 : focus.minY + 8
         chip(label, at: CGPoint(x: min(max(focus.minX + 8, 8), bounds.width - 220), y: y))
         if selection == nil {
             let tips = "单击选中 · 拖动框选 · 空格全屏" +
                 (levels.count > 1 ? " · 滚轮切换层级" : "") +
-                (Detect.elementsAllowed ? " · Tab 窗口/元素" : "") + " · C 取色 · Esc 取消"
+                (Detect.elementsAllowed ? " · Tab 窗口/元素" : "") +
+                " · C 取色 · Esc 取消"
             let size = (tips as NSString).size(withAttributes: chipAttributes)
             chip(tips, at: CGPoint(x: bounds.midX - size.width/2, y: bounds.height - 56))
             if let cursor { loupe(at: cursor) }
@@ -537,7 +538,7 @@ final class OverlayView: NSView {
                 respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
             NSGraphicsContext.restoreGraphicsState()
         }
-        NSColor.systemMint.setStroke()
+        Theme.frameColor.setStroke()
         let unit = side / CGFloat(cells)
         NSBezierPath(rect: CGRect(x: x + unit*CGFloat(cells/2), y: y + unit*CGFloat(cells/2),
                                   width: unit, height: unit)).stroke()

@@ -42,52 +42,91 @@ static void sample_rows(SAStitch *s,const uint8_t *data){
     }
 }
 /* Saturate outliers so a hovering link or blinking caret cannot dominate. */
-static int row_cost(const uint8_t *a,const uint8_t *b,int step){
+static int row_cost(const uint8_t *a,const uint8_t *b,const int *cols,int n,int step){
     int sum=0;
-    for(int x=0;x<COLS;x+=step) sum+=min_i(40,abs(a[x]-b[x]));
+    for(int i=0;i<n;i+=step) sum+=min_i(40,abs(a[cols[i]]-b[cols[i]]));
     return sum;
 }
 typedef struct { int shift,cost; } Match;
-/* Score the central overlap in both directions, leaving space for sticky UI.
-   A coarse pass finds candidates, then a full-width pass verifies the winner. */
-static int offset(SAStitch *s){
+
+/* Columns that never change (fixed sidebars, page margins) would outvote the
+   scrolling content, so matching only looks at the ones that moved. */
+static int moving_columns(const SAStitch *s,int *cols){
+    int n=0;
+    for(int x=0;x<COLS;x++){
+        int changed=0;
+        for(int y=0;y<s->h;y++) changed+=abs(s->prior[y*COLS+x]-s->sample[y*COLS+x])>12;
+        if(changed>s->h/50) cols[n++]=x;
+    }
+    return n;
+}
+/* Rows that stay put at the top or bottom: browser chrome, sticky headers and
+   footers. At most two fifths of the frame from either edge. */
+static int still_rows(const SAStitch *s,const int *cols,int n,int from,int direction){
+    int count=0;
+    for(int y=from;count<s->h*2/5;y+=direction,count++)
+        if(row_cost(s->prior+y*COLS,s->sample+y*COLS,cols,n,1)>n) break;
+    return count;
+}
+/* Score the overlap of the moving band in both directions. A coarse pass finds
+   candidates, then a full pass verifies the winner. */
+static int offset(SAStitch *s,int *top_out,int *bottom_out){
     const uint8_t *a=s->prior,*b=s->sample;
     int h=s->h,changed=0;
     for(int i=0;i<h*COLS;i++) changed+=abs(a[i]-b[i])>12;
     if(changed<max_i(4,h*COLS/2500)) return 0;
 
-    Match best={0,INT_MAX},second={0,INT_MAX};
-    int trim=h/7, limit=h*3/5;
+    int cols[COLS],n=moving_columns(s,cols);
+    if(n<4) return 0;
+    int top=still_rows(s,cols,n,0,1),bottom=still_rows(s,cols,n,h-1,-1);
+    int band=h-top-bottom;
+    if(band<h/4) return -1;
+    *top_out=top; *bottom_out=bottom;
+
+    int limit=band-max_i(48,h/8);
+    if(limit<1) return -1;
+    int *costs=malloc(sizeof(int)*(size_t)(2*limit+1));
+    if(!costs) return -4;
+    Match best={0,INT_MAX};
     for(int d=-limit;d<=limit;d++){
-        int lo=trim+max_i(0,-d),hi=h-trim-max_i(d,0);
-        int step=max_i(1,(hi-lo)/100),cost=0,n=0;
+        int lo=top+max_i(0,-d),hi=h-bottom-max_i(d,0);
+        int step=max_i(1,(hi-lo)/160),cost=0,rows=0;
         for(int y=lo;y<hi;y+=step){
-            cost+=row_cost(a+(y+d)*COLS,b+y*COLS,2);
-            n++;
+            cost+=row_cost(a+(y+d)*COLS,b+y*COLS,cols,n,1);
+            rows++;
         }
-        cost=cost*100/(n*(COLS/2));
-        if(cost<best.cost){second=best; best=(Match){d,cost};}
-        else if(cost<second.cost) second=(Match){d,cost};
+        cost=cost*100/(rows*n);
+        costs[d+limit]=cost;
+        if(cost<best.cost) best=(Match){d,cost};
     }
+    /* Neighbouring shifts of soft edges look alike; only a distant rival makes
+       the answer ambiguous. */
+    int rival=INT_MAX;
+    for(int d=-limit;d<=limit;d++)
+        if(abs(d-best.shift)>2 && costs[d+limit]<rival) rival=costs[d+limit];
+    free(costs);
     if(!best.shift) return best.cost<35?0:-1;
-    if(best.cost>220 || second.cost<=best.cost+max_i(3,best.cost/6)) return -1;
-    int d=best.shift,lo=trim+max_i(0,-d),hi=h-trim-max_i(d,0);
-    int residual=0,signal=0,evidence=0,poor=0;
+    if(best.cost>260 || rival<=best.cost+max_i(3,best.cost/6)) return -1;
+
+    int d=best.shift,lo=top+max_i(0,-d),hi=h-bottom-max_i(d,0);
+    long residual=0,signal=0;
+    int evidence=0,poor=0;
     for(int y=lo;y<hi;y++){
-        int fitted=row_cost(a+(y+d)*COLS,b+y*COLS,1);
-        int raw=row_cost(a+y*COLS,b+y*COLS,1);
+        int fitted=row_cost(a+(y+d)*COLS,b+y*COLS,cols,n,1);
+        int raw=row_cost(a+y*COLS,b+y*COLS,cols,n,1);
         residual+=fitted; signal+=raw;
-        evidence+=raw>fitted+COLS;
-        poor+=fitted>6*COLS;
+        evidence+=raw>fitted+n;
+        poor+=fitted>6*n;
     }
-    if(evidence<max_i(4,(hi-lo)/45) || poor*12>hi-lo ||
-       residual*3>signal || residual>2*(hi-lo)*COLS) return -1;
+    if(evidence<max_i(4,(hi-lo)/45) || poor*10>hi-lo ||
+       residual*3>signal || residual>3L*(hi-lo)*n) return -1;
     return d<0?-3:d;
 }
 int sa_push(SAStitch *s,const uint8_t *p,size_t count){
     if(!s || !p || count!=(size_t)s->w*s->h*4) return -4;
     sample_rows(s,p);
-    int d=s->length?offset(s):s->h;
+    int top=0,bottom=0;
+    int d=s->length?offset(s,&top,&bottom):s->h;
     if(d<=0) return d;
     int next=s->length+d,maximum=min_i(30000,MAX_PIXELS/s->w);
     if(next>maximum) return -2;
@@ -98,9 +137,9 @@ int sa_push(SAStitch *s,const uint8_t *p,size_t count){
         if(!new_pixels) return -4;
         s->capacity=rows; s->pixels=new_pixels;
     }
-    /* Overwrite the trailing half of the overlap. This keeps the original
-       header once and replaces the previous footer with actual content. */
-    int cut=(s->h-d)/2;
+    /* Overwrite the trailing half of the overlap inside the moving band. This
+       keeps a sticky header only once and replaces the previous footer. */
+    int cut=s->length?top+(s->h-top-bottom-d)/2:0;
     memcpy(s->pixels+(next-s->h+cut)*stride,p+cut*stride,(s->h-cut)*stride);
     s->length=next;
     uint8_t *t=s->prior; s->prior=s->sample; s->sample=t;

@@ -22,9 +22,6 @@ static EventHotKeyRef registered[8];
 /* 默认快捷键要和 App/Hotkeys.swift 保持一致。 */
 static const struct { const char *command; UInt32 key; const char *letter; const char *title; } keys[] = {
     { "capture", kVK_ANSI_A, "a", "截图" },
-    { "ocr", kVK_ANSI_O, "o", "取字并复制" },
-    { "scroll", kVK_ANSI_L, "l", "滚动长截图" },
-    { "record", kVK_ANSI_R, "r", "录屏 / 停止录屏" },
     { "library", kVK_ANSI_E, "e", "截图库…" },
 };
 #define KEY_COUNT (sizeof keys / sizeof keys[0])
@@ -174,7 +171,6 @@ static void report_idle(void) {
 - (void)buildMenu {
     NSMenu *menu = [NSMenu new];
     for (NSUInteger i = 0; i < KEY_COUNT; i++) {
-        if (i == KEY_COUNT - 1) [menu addItem:NSMenuItem.separatorItem];
         NSInteger code, mods;
         NSString *letter;
         current_key(i, &code, &mods, &letter);
@@ -192,7 +188,9 @@ static void report_idle(void) {
             entry.keyEquivalentModifierMask = flags;
         }
     }
-    [self add:@"快捷键设置…" command:@"hotkeys" to:menu];
+    [menu addItem:NSMenuItem.separatorItem];
+    [self add:@"设置…" command:@"settings" to:menu];
+    [self add:@"使用引导…" command:@"welcome" to:menu];
     [menu addItem:NSMenuItem.separatorItem];
     self.update = [self add:@"" command:@"about" to:menu];
     [self showUpdate];
@@ -266,7 +264,8 @@ static void report_idle(void) {
         });
         return;
     }
-    /* 启动时保持安静；要看截图库就从菜单打开，或再打开一次应用。 */
+    /* 只有首次安装（引导还没走完或跳过）时弹出引导，其余启动一律安静。 */
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@"onboardingDone"]) send_command("welcome");
     [NSTimer scheduledTimerWithTimeInterval:90 target:self selector:@selector(checkUpdates) userInfo:nil repeats:NO];
     NSTimer *daily = [NSTimer scheduledTimerWithTimeInterval:6 * 3600 target:self selector:@selector(checkUpdates)
                                                     userInfo:nil repeats:YES];

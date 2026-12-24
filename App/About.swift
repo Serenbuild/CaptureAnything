@@ -5,7 +5,7 @@ final class About: NSObject, NSWindowDelegate {
     let window: NSWindow
     let version = NSTextField(labelWithString: "")
     private let status = NSTextField(wrappingLabelWithString: "")
-    private let action = NSButton()
+    private let action = ThemedButton("检查更新", primary: true, target: nil, action: nil)
     private let automatic = NSButton()
     private var release: Release?
     private(set) var busy = false
@@ -21,6 +21,7 @@ final class About: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
+        Theme.style(window)
         let root = window.contentView!
 
         let icon = NSImageView(frame: NSRect(x: 172, y: 306, width: 76, height: 76))
@@ -31,7 +32,7 @@ final class About: NSObject, NSWindowDelegate {
         name.frame = NSRect(x: 20, y: 274, width: 380, height: 26)
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
         version.stringValue = "版本 \(Updater.current)（构建 \(build)）"
-        version.textColor = .secondaryLabelColor
+        version.textColor = Theme.ink.quiet
         version.alignment = .center
         version.isSelectable = true
         version.frame = NSRect(x: 20, y: 250, width: 380, height: 18)
@@ -50,18 +51,16 @@ final class About: NSObject, NSWindowDelegate {
         automatic.setFrameOrigin(NSPoint(x: 210 - automatic.frame.width/2, y: 140))
 
         status.font = .systemFont(ofSize: 12)
-        status.textColor = .secondaryLabelColor
+        status.textColor = Theme.ink.quiet
         status.alignment = .center
         status.frame = NSRect(x: 32, y: 80, width: 356, height: 48)
 
-        action.bezelStyle = .rounded
-        action.title = "检查更新"
         action.target = self
         action.action = #selector(press)
         action.frame = NSRect(x: 140, y: 42, width: 140, height: 32)
         let home = NSButton(title: "项目主页", target: self, action: #selector(openHome))
         home.isBordered = false
-        home.contentTintColor = .linkColor
+        home.contentTintColor = Theme.ink.accent
         home.frame = NSRect(x: 160, y: 12, width: 100, height: 20)
 
         for v: NSView in [icon, name, version, intro, automatic, status, action, home] { root.addSubview(v) }
