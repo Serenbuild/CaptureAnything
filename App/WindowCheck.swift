@@ -173,9 +173,10 @@ func checkOverlay() throws {
     try checkTextResult()
     try checkScrolling()
     try checkAnnotations()
+    try checkLiveText()
     precondition(TextReader.narrow("handle（_id：7）->Bool") == "handle(_id:7)->Bool" &&
                  TextReader.narrow("注意（重要）：见下") == "注意（重要）：见下", "punctuation width")
-    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings, updater, onboarding, themes, text result, scrolling capture and annotation editing")
+    print("PASS: window detection, inline selection, annotation, undo, export, library storage, clipboard, pins, hotkey settings, updater, onboarding, themes, text result, scrolling capture, annotation editing and live text selection")
 }
 
 // 快捷键：录入、校验、停用、恢复默认。用独立的偏好域，不影响用户设置。
@@ -760,4 +761,100 @@ func checkAnnotations() throws {
     precondition(canvas.selected == nil, "pen strokes stay unselected")
     panel.close()
     print("PASS: move, resize and re-edit annotations, text backdrop")
+}
+
+// 框好后直接划选文字：在排版位置已知的画面上拖鼠标，检查剪贴板。
+func checkLiveText() throws {
+    let saved = clipboard
+    clipboard = NSPasteboard.withUniqueName()
+    defer { clipboard.releaseGlobally(); clipboard = saved }
+    let size = CGSize(width: 700, height: 300)
+    guard let context = bitmap(1400, 600) else { throw CaptureError.bitmap }
+    context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(CGRect(x: 0, y: 0, width: 1400, height: 600))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+    let font = NSFont.systemFont(ofSize: 34)
+    let rows = ["Hold the Command key to select", "长截图和录屏用同一个框选流程", "Account number 4821 7730"]
+    for (i, row) in rows.enumerated() {
+        (row as NSString).draw(at: NSPoint(x: 80, y: 460 - i*100), withAttributes: [.font: font, .foregroundColor: NSColor.black])
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    let view = OverlayView(size: size, image: context.makeImage()!, scale: 2, windows: [], origin: .zero)
+    let panel = OverlayPanel(contentRect: CGRect(origin: .zero, size: size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.contentView = view
+    var finished = false, outcome: Outcome?
+    view.done = { finished = true; outcome = $0 }
+    view.select(CGRect(x: 10, y: 10, width: 680, height: 280))
+    let limit = Date().addingTimeInterval(30)
+    while view.live == nil && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+    precondition(view.live?.lines.count == 3, "three lines are recognised in the background")
+
+    // 第 row 行里 prefix 之后的位置（视图坐标）。
+    func point(_ row: Int, _ prefix: String, _ nudge: CGFloat = 0) -> CGPoint {
+        let width = (prefix as NSString).size(withAttributes: [.font: font]).width
+        let line = (rows[row] as NSString).size(withAttributes: [.font: font]).height
+        return CGPoint(x: (80 + width + nudge)/2, y: (600 - CGFloat(460 - row*100) - line/2)/2)
+    }
+    func event(_ type: NSEvent.EventType, _ p: CGPoint, _ clicks: Int = 1, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: flags, timestamp: 0,
+                           windowNumber: panel.windowNumber, context: nil, eventNumber: 0,
+                           clickCount: clicks, pressure: 1)!
+    }
+    func drag(_ a: CGPoint, _ b: CGPoint, _ flags: NSEvent.ModifierFlags = []) {
+        view.mouseDown(with: event(.leftMouseDown, a, 1, flags))
+        view.mouseDragged(with: event(.leftMouseDragged, b, 1, flags))
+        view.mouseUp(with: event(.leftMouseUp, b, 1, flags))
+    }
+    var copied: String { clipboard.string(forType: .string) ?? "" }
+
+    let area = view.selection!
+    drag(point(0, "Hold the ", 3), point(0, "Hold the Command", -2))
+    precondition(copied == "Command" && view.selection == area, "dragging over text copies it: \(copied)")
+    drag(point(1, "长截图和", 3), point(1, "长截图和录屏", -3))
+    precondition(copied == "录屏", "Chinese characters: \(copied)")
+    drag(point(0, "Hold the Command ", 3), point(2, "Account number", -2))
+    precondition(copied == "key to select\n长截图和录屏用同一个框选流程\nAccount number", "across lines: \(copied)")
+    view.mouseDown(with: event(.leftMouseDown, point(2, "Account nu"), 2))
+    view.mouseUp(with: event(.leftMouseUp, point(2, "Account nu"), 2))
+    precondition(copied == "number" && !finished, "double click takes a word: \(copied)")
+    if let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"],
+       let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("livetext.png"))
+    }
+
+    // 遮住账号后划整行，只剩没遮的部分。
+    let canvas = view.canvas!
+    let secret = view.live!.lines[2]
+    let hide = secret.cells[15...].dropFirst().reduce(secret.cells[15]) { $0.union($1) }
+    canvas.commit(.cover(CGRect(x: hide.minX, y: hide.minY - 4, width: hide.width + 8, height: hide.height + 8)))
+    drag(point(2, "", 2), point(2, rows[2], 20))
+    precondition(copied == "Account number", "masked characters cannot be selected: \(copied)")
+
+    // 回车：保留文字并关闭，不会换成图片。
+    view.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+        isARepeat: false, keyCode: 36)!)
+    precondition(finished && outcome == nil && copied == "Account number", "return keeps the copied text")
+
+    // 文字之外拖动仍然移动选区；按住 ⌥ 在文字上拖也是移动。
+    finished = false
+    drag(CGPoint(x: 600, y: 200), CGPoint(x: 605, y: 204))
+    precondition(view.selection!.origin == CGPoint(x: 15, y: 14) && view.live == nil, "blank area moves and rereads")
+    while view.live == nil && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+    drag(point(0, "Hold"), CGPoint(x: point(0, "Hold").x - 5, y: point(0, "Hold").y - 4), .option)
+    precondition(view.selection!.origin == CGPoint(x: 10, y: 10), "option drag moves even over text")
+    while view.live == nil && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+    func target(_ p: CGPoint) -> NSView? { view.hitTest(view.convert(p, to: view.superview)) }
+    precondition(target(point(0, "Hold")) === view, "in move mode text belongs to the overlay")
+    view.perform(.tool(.rectangle))
+    precondition(target(point(0, "Hold")) === view.canvas && view.pickedText.isEmpty, "drawing tools draw over text")
+    precondition(LiveText.spread([CGRect(x: 0, y: 0, width: 40, height: 10), CGRect(x: 0, y: 0, width: 40, height: 10)],
+                                 ["a", "a"], in: CGRect(x: 0, y: 0, width: 40, height: 10)).map(\.minX) == [0, 20],
+                 "a word level box is divided")
+    panel.close()
+    print("PASS: text selected straight from the capture is copied")
 }

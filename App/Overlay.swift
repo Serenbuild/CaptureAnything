@@ -44,6 +44,15 @@ final class OverlayView: NSView {
     private var busy = false
     private var status = ""
     private var scrollAccumulator: CGFloat = 0
+    /// 选区里认出的文字，以及正在划选的范围。
+    private(set) var live: LiveText?
+    private var picked: (from: LiveText.Position, to: LiveText.Position)?
+    private var anchor: LiveText.Position?
+    private var liveToken = 0
+    private var readJob: DispatchWorkItem?
+    private var recognizing = false
+    /// 一次只认一张，反复挪选区时不会叠着占内存。
+    private static let readQueue = DispatchQueue(label: "com.serenbuild.CaptureAnything.livetext", qos: .userInitiated)
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -150,12 +159,91 @@ final class OverlayView: NSView {
         toolbar = bar
         status = idleStatus
         place()
+        readLater()
         refresh()
         window?.makeFirstResponder(self)
         window?.invalidateCursorRects(for: self)
     }
 
     private let idleStatus = "回车复制图片 · 其他操作点上面的按钮 · 右键重选"
+    private let textStatus = "拖过文字即复制 · 回车复制图片 · 右键重选"
+
+    // MARK: 直接划选文字
+
+    /// 选区停稳后在后台识别；马上回车完成的截图不花这份力气。
+    private func readLater() {
+        forgetText()
+        let token = liveToken
+        DispatchQueue.main.asyncAfter(deadline: .now()+0.25) { [weak self] in
+            guard let self, token == self.liveToken, let selection = self.selection,
+                  let part = self.crop(selection) else { return }
+            let job = DispatchWorkItem {
+                let found = try? LiveText.read(part)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, token == self.liveToken else { return }
+                    self.recognizing = false
+                    self.live = found
+                    self.refresh()
+                }
+            }
+            self.readJob = job
+            self.recognizing = true
+            self.refresh()
+            Self.readQueue.async(execute: job)
+        }
+    }
+
+    private func forgetText() {
+        liveToken += 1
+        readJob?.cancel()
+        readJob = nil
+        recognizing = false
+        live = nil; picked = nil; anchor = nil
+    }
+
+    /// 只有「移动」状态能划字；选了标注工具时拖动是画图。
+    private var selectable: LiveText? {
+        guard canvas?.tool == nil, canvas?.reviewing != true, canvas?.field == nil, !busy else { return nil }
+        return live
+    }
+    private func pixel(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: (p.x - (selection?.minX ?? 0))*scale, y: (p.y - (selection?.minY ?? 0))*scale)
+    }
+    /// 被马赛克或实色遮挡盖住的字不能划出来。
+    private func hidden(_ cell: CGRect) -> Bool {
+        canvas?.marks.contains { mark in
+            guard mark.tool == .mask || mark.tool == .pixelate else { return false }
+            let covered = mark.frame.intersection(cell)
+            return !covered.isNull && covered.width*covered.height > cell.width*cell.height*0.2
+        } ?? false
+    }
+    private func overText(_ p: CGPoint) -> Bool {
+        guard let text = selectable, let selection, selection.contains(p), let i = text.line(at: pixel(p)) else {
+            return false
+        }
+        let x = pixel(p).x, cells = text.lines[i].cells
+        guard let cell = cells.first(where: { x < $0.maxX }) ?? cells.last else { return false }
+        return !hidden(cell)
+    }
+    var pickedText: String {
+        guard let picked, let text = selectable else { return "" }
+        return text.string(picked.from, picked.to, hidden: hidden)
+    }
+
+    /// 松开鼠标即复制，不用再按 ⌘C。
+    private func copyPicked() {
+        let text = pickedText
+        if text.isEmpty { picked = nil; status = idleStatus }
+        else { status = copyText(text) ? "已复制 \(text.count) 字 · 回车关闭 · 点空白处取消" : "复制失败" }
+        refresh()
+    }
+
+    private func dropPicked() {
+        guard picked != nil else { return }
+        picked = nil
+        status = idleStatus
+        refresh()
+    }
 
     /// 取字不是另一套框选：对当前选区继续操作；还没点定时用正在高亮的那一块。
     func extractText() {
@@ -181,6 +269,7 @@ final class OverlayView: NSView {
         toolbar?.removeFromSuperview(); toolbar = nil
         selection = nil
         busy = false
+        forgetText()
         start = nil; grab = nil
         window?.makeFirstResponder(self)
         if let cursor { track(cursor) }
@@ -197,12 +286,17 @@ final class OverlayView: NSView {
                                            y: ((old.minY-area.minY)*scale).rounded()))
         canvas.frame.origin = area.origin
         place()
+        if area != old { status = idleStatus; readLater() }
         refresh()
     }
 
     private func refresh() {
         guard let canvas, let toolbar else { return }
         var note = status
+        if status == idleStatus && canvas.tool == nil {
+            if selectable?.isEmpty == false { note = textStatus }
+            else if recognizing { note = "正在识别图中文字… · 回车复制图片" }
+        }
         if canvas.reviewing {
             note = "将遮挡 \(canvas.candidates.count - canvas.skipped.count)/\(canvas.candidates.count) 处，点框切换，回车确认"
         }
@@ -218,6 +312,7 @@ final class OverlayView: NSView {
         guard let canvas, let selection, !busy else { return }
         switch action {
         case .tool(let t):
+            picked = nil; anchor = nil
             canvas.tool = t
             status = t.map { $0 == .text ? "点击输入 · 拖动移动 · 拖角缩放 · 双击改字"
                                          : "拖动绘制 · 拖标注移动 · 拖圆点缩放 · Delete 删除" }
@@ -320,6 +415,8 @@ final class OverlayView: NSView {
         } else if let canvas, let cursor = canvas.pointer(at: CGPoint(x: (p.x-canvas.frame.minX)*scale,
                                                                      y: (p.y-canvas.frame.minY)*scale)) {
             cursor.set()
+        } else if overText(p) {
+            NSCursor.iBeam.set()
         } else if let selection, canvas?.tool == nil, selection.contains(p) {
             NSCursor.openHand.set()
         } else { NSCursor.crosshair.set() }
@@ -332,8 +429,27 @@ final class OverlayView: NSView {
             else if selection.contains(p) {
                 canvas?.finishText()
                 canvas?.deselect()
-                if event.clickCount == 2 { perform(.confirm) }
-                else { grab = (-1, selection, p); NSCursor.closedHand.set() }
+                // 落在文字上就是划选（按住 ⌥ 仍是拖动选区）。双击取词，三击取整行。
+                if !event.modifierFlags.contains(.option), overText(p), let text = selectable {
+                    let at = pixel(p)
+                    if event.clickCount == 2, let word = text.word(at: at) {
+                        picked = word
+                        copyPicked()
+                    } else if event.clickCount > 2, let i = text.line(at: at) {
+                        picked = (LiveText.Position(line: i, index: 0),
+                                  LiveText.Position(line: i, index: text.lines[i].text.count))
+                        copyPicked()
+                    } else {
+                        dropPicked()
+                        anchor = text.caret(at: at)
+                        NSCursor.iBeam.set()
+                    }
+                    redraw()
+                    return
+                }
+                // 划出文字后，双击空白处是结束，不能用图片盖掉刚复制的字。
+                if event.clickCount == 2 { if picked == nil { perform(.confirm) } else { done?(nil) } }
+                else { dropPicked(); grab = (-1, selection, p); NSCursor.closedHand.set() }
             } else {
                 canvas?.finishText()
             }
@@ -346,6 +462,11 @@ final class OverlayView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         let p = location(event)
+        if let anchor, let text = selectable {
+            picked = (anchor, text.caret(at: pixel(p)))
+            redraw()
+            return
+        }
         if let grab {
             var r = grab.rect
             let dx = p.x-grab.point.x, dy = p.y-grab.point.y
@@ -372,6 +493,11 @@ final class OverlayView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if anchor != nil {
+            anchor = nil
+            if picked != nil { copyPicked() }
+            return
+        }
         if grab != nil { grab = nil; redraw(); return }
         guard let start else { return }
         let p = location(event)
@@ -411,7 +537,11 @@ final class OverlayView: NSView {
               !(window?.firstResponder is NSTextView) else { return super.performKeyEquivalent(with: event) }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "z": perform(event.modifierFlags.contains(.shift) ? .redo : .undo)
-        case "c": perform(.confirm)
+        case "c": if pickedText.isEmpty { perform(.confirm) } else { copyPicked() }
+        case "a":
+            guard let text = selectable, !text.isEmpty else { return super.performKeyEquivalent(with: event) }
+            picked = (LiveText.Position(line: 0, index: 0), text.end)
+            copyPicked()
         case "s": perform(.save)
         case "w": done?(nil)
         default: return super.performKeyEquivalent(with: event)
@@ -439,7 +569,7 @@ final class OverlayView: NSView {
             return
         }
         switch event.keyCode {
-        case 36, 76: perform(.confirm)
+        case 36, 76: if pickedText.isEmpty { perform(.confirm) } else { done?(nil) }
         case 51, 117: canvas?.deleteSelected()
         case 123...126:
             guard var r = selection else { return }
@@ -486,6 +616,14 @@ final class OverlayView: NSView {
         tint.setStroke()
         outline.lineWidth = weight
         outline.stroke()
+        if let picked, let text = selectable, let selection {
+            NSColor.systemBlue.withAlphaComponent(0.32).setFill()
+            for r in text.highlights(picked.from, picked.to, hidden: hidden) {
+                NSBezierPath(rect: CGRect(x: selection.minX + r.minX/scale, y: selection.minY + r.minY/scale,
+                                          width: r.width/scale, height: r.height/scale))
+                    .fill()
+            }
+        }
         if selection != nil && canvas?.reviewing != true {
             for h in handles(focus) {
                 let dot = NSBezierPath(ovalIn: CGRect(x: h.x-4, y: h.y-4, width: 8, height: 8))

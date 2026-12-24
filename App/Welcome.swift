@@ -244,7 +244,7 @@ final class Welcome: NSObject, NSWindowDelegate {
                        "按 \(trigger) 后，指针下的窗口会自动高亮：单击选中。\n也可以按住拖动自定义范围，或按空格截整个屏幕。")
         case 3:
             content = (Illustration.annotate(), "框好以后，再决定做什么",
-                       "回车复制图片。要取字、滚动长图、录屏、钉住或另存，点工具条上的按钮。\n数字键 1–9 切换标注工具，Esc 放弃。")
+                       "图里的文字拖过即复制，回车复制图片。长图、录屏、钉住、另存点按钮。\n数字键 1–9 切换标注工具，Esc 放弃。")
         default:
             let key = Hotkeys.label(for: "library")
             content = (Illustration.menu(), "可以开始了",

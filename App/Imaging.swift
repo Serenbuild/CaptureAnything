@@ -121,12 +121,14 @@ enum TextReader {
     struct Line {
         let text: String
         let rect: CGRect
+        /// 逐字的框，只在需要划选时才取。
+        var boxes = [CGRect]()
         var x: CGFloat { rect.minX }
         var y: CGFloat { rect.midY }
         var height: CGFloat { rect.height }
     }
 
-    static func lines(_ image: CGImage) throws -> [Line] {
+    static func lines(_ image: CGImage, characters: Bool = false) throws -> [Line] {
         var lines = [Line]()
         // Keep only lines whose center falls in the current tile's core.
         for start in stride(from: 0, to: image.height, by: 1800) {
@@ -148,10 +150,21 @@ enum TextReader {
                     let box = obs.boundingBox
                     let cy = CGFloat(y) + (1 - box.midY) * CGFloat(h)
                     guard cy >= CGFloat(start), cy < CGFloat(end),
-                          let text = obs.topCandidates(1).first?.string, !text.isEmpty else { continue }
-                    lines.append(Line(text: text, rect: CGRect(
-                        x: box.minX * CGFloat(image.width), y: CGFloat(y)+(1-box.maxY)*CGFloat(h),
-                        width: box.width*CGFloat(image.width), height: box.height*CGFloat(h))))
+                          let best = obs.topCandidates(1).first, !best.string.isEmpty else { continue }
+                    let text = best.string
+                    func pixels(_ box: CGRect) -> CGRect {
+                        CGRect(x: box.minX * CGFloat(image.width), y: CGFloat(y)+(1-box.maxY)*CGFloat(h),
+                               width: box.width*CGFloat(image.width), height: box.height*CGFloat(h))
+                    }
+                    var line = Line(text: text, rect: pixels(box))
+                    if characters {
+                        line.boxes = text.indices.map { i in
+                            guard let found = try? best.boundingBox(for: i..<text.index(after: i)),
+                                  found.boundingBox.width > 0 else { return .zero }
+                            return pixels(found.boundingBox)
+                        }
+                    }
+                    lines.append(line)
                 }
             }
         }
