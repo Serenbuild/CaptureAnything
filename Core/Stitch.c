@@ -74,6 +74,18 @@ static int still_rows(const uint8_t *a,const uint8_t *b,int h,const int *cols,in
         if(row_cost(a+y*COLS,b+y*COLS,cols,n,1)>n) break;
     return count;
 }
+/* An overlap whose rows are all alike, such as blank space, fits anywhere. It
+   cannot be the answer, only cast doubt on a weak one. The edge of something may
+   show at one end, so either end may set what "alike" means. */
+static int alike(const uint8_t *b,int lo,int hi,int to,const int *cols,int n){
+    int most=max_i(4,(hi-lo)/45),step=max_i(1,(hi-lo)/160),differ=0;
+    for(int y=lo;y<hi;y+=step)
+        if(row_cost(b+to*COLS,b+y*COLS,cols,n,1)>n && (differ+=step)>=most) return 0;
+    return 1;
+}
+static int plain(const uint8_t *b,int lo,int hi,const int *cols,int n){
+    return alike(b,lo,hi,lo,cols,n) || alike(b,lo,hi,hi-1,cols,n);
+}
 /* Score the overlap of the moving band in both directions. A coarse pass finds
    candidates, then a full pass verifies the winner. */
 static int offset(const uint8_t *a,const uint8_t *b,int h,int *top_out,int *bottom_out,int *shift){
@@ -93,6 +105,7 @@ static int offset(const uint8_t *a,const uint8_t *b,int h,int *top_out,int *bott
     int *costs=malloc(sizeof(int)*(size_t)(2*limit+1));
     if(!costs) return -5;
     Match best={0,INT_MAX};
+    int blank=INT_MAX;
     for(int d=-limit;d<=limit;d++){
         int lo=top+max_i(0,-d),hi=h-bottom-max_i(d,0);
         int step=max_i(1,(hi-lo)/160),cost=0,rows=0;
@@ -101,6 +114,8 @@ static int offset(const uint8_t *a,const uint8_t *b,int h,int *top_out,int *bott
             rows++;
         }
         cost=cost*100/(rows*n);
+        /* Only good scores matter below, so only those need the closer look. */
+        if(d && cost<=310 && plain(b,lo,hi,cols,n)){blank=min_i(blank,cost);cost=INT_MAX;}
         costs[d+limit]=cost;
         if(cost<best.cost) best=(Match){d,cost};
     }
@@ -111,7 +126,8 @@ static int offset(const uint8_t *a,const uint8_t *b,int h,int *top_out,int *bott
         if(abs(d-best.shift)>2 && costs[d+limit]<rival) rival=costs[d+limit];
     free(costs);
     if(!best.shift) return best.cost<35?0:-1;
-    if(best.cost>260 || rival<=best.cost+max_i(3,best.cost/6)) return -1;
+    int margin=best.cost+max_i(3,best.cost/6);
+    if(best.cost>260 || rival<=margin) return -1;
 
     /* The coarse pass skips rows, so where rows repeat in pairs it can settle a
        row or two off. Compare the immediate neighbours in full. */
@@ -128,14 +144,19 @@ static int offset(const uint8_t *a,const uint8_t *b,int h,int *top_out,int *bott
     }
     int lo=top+max_i(0,-d),hi=h-bottom-max_i(d,0);
     long residual=0,signal=0;
-    int evidence=0,poor=0;
+    int evidence=0,poor=0,detail=0,missed=0;
     for(int y=lo;y<hi;y++){
         int fitted=row_cost(a+(y+d)*COLS,b+y*COLS,cols,n,1);
         int raw=row_cost(a+y*COLS,b+y*COLS,cols,n,1);
         residual+=fitted; signal+=raw;
         evidence+=raw>fitted+n;
         poor+=fitted>6*n;
+        missed+=fitted>n;
+        detail+=y>lo && row_cost(b+(y-1)*COLS,b+y*COLS,cols,n,1)>n;
     }
+    /* The true overlap may be the blank one. Rule that out only when there is
+       plenty to compare and practically all of it agrees. */
+    if(blank<=margin && (detail<12 || missed*8>detail)) return -1;
     if(evidence<max_i(4,(hi-lo)/45) || poor*10>hi-lo ||
        residual*3>signal || residual>3L*(hi-lo)*n) return -1;
     *shift=d;

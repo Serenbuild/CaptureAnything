@@ -30,6 +30,10 @@ final class OverlayView: NSView {
     let origin: CGPoint
     var done: ((Outcome?) -> Void)?
     var claimed: (() -> Void)?
+    /// 选区、标注或工具有变化。引导里的练习靠它判断做到哪一步。
+    var changed: (() -> Void)?
+    /// 划出的文字和色值复制到哪里；练习时不动用户的剪贴板。
+    var copy: (String) -> Bool = copyText
 
     private let shade = Shade()
     private(set) var selection: CGRect?
@@ -243,11 +247,11 @@ final class OverlayView: NSView {
     private func copyPicked() {
         let text = pickedText
         if text.isEmpty { picked = nil; status = idleStatus }
-        else { status = copyText(text) ? L("已复制 \(text.count) 字 · 回车关闭 · 点空白处取消", "Copied \(text.count) characters · Return closes") : L("复制失败", "Copy failed") }
+        else { status = copy(text) ? L("已复制 \(text.count) 字 · 回车关闭 · 点空白处取消", "Copied \(text.count) characters · Return closes") : L("复制失败", "Copy failed") }
         refresh()
     }
 
-    private func dropPicked() {
+    func dropPicked() {
         guard picked != nil else { return }
         picked = nil
         status = idleStatus
@@ -284,6 +288,7 @@ final class OverlayView: NSView {
         window?.makeFirstResponder(self)
         if let cursor { track(cursor) }
         redraw()
+        changed?()
     }
 
     private func resize(to rect: CGRect) {
@@ -314,6 +319,7 @@ final class OverlayView: NSView {
         toolbar.show(tool: canvas.tool, color: colorIndex, width: widthIndex, canUndo: canvas.canUndo,
                      canRedo: canvas.canRedo, reviewing: canvas.reviewing, busy: busy, status: note)
         redraw()
+        changed?()
     }
 
     // MARK: 操作
@@ -592,7 +598,7 @@ final class OverlayView: NSView {
             case 125: deeper(-1)
             default:
                 if key == "c", let cursor, let color = colorText(at: cursor) {
-                    _ = copyText(color)
+                    _ = copy(color)
                     done?(nil)
                 }
             }

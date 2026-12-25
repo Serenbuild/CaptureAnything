@@ -1,6 +1,6 @@
 import AppKit
 
-/// 引导页的示意图。框选和标注两张直接渲染真实界面，其余现场绘制，安装包里不放图片。
+/// 引导页的示意图，全部现场绘制，安装包里不放图片。
 enum Illustration {
     static let size = CGSize(width: 800, height: 463)   // 放得下较宽的英文工具条
 
@@ -14,10 +14,27 @@ enum Illustration {
         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
     }
 
-    private static let window = CGRect(x: 140, y: 68, width: 520, height: 270)
+    static let window = CGRect(x: 140, y: 68, width: 520, height: 270)
+    /// 练习要用到的文字都在这一块里；sentence 是练习划选的那一行。
+    static let essential = CGRect(x: 172, y: 118, width: 300, height: 158)
+    static var sentence: CGRect {
+        CGRect(x: window.minX + 30, y: window.minY + 99, width: width(first) + 4, height: 22)
+    }
+    private static func width(_ string: String) -> CGFloat {
+        (string as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 15)]).width
+    }
+    private static var first: String { L("1. 周五之前把报价单发给王女士", "1. Send the quote to Ms. Wang by Friday") }
+    private static var phone: (label: String, value: String) { (L("3. 联系电话：", "3. Phone: "), "13800138000") }
+    private static var email: (label: String, value: String) { (L("4. 邮箱：", "4. Email: "), "demo@example.com") }
+    /// 电话和邮箱本身的位置，练习遮挡时看有没有盖住。
+    static var secrets: [CGRect] {
+        [(phone, 156), (email, 184)].map { line, y in
+            CGRect(x: window.minX + 32 + width(line.label), y: window.minY + CGFloat(y) + 3, width: width(line.value), height: 13)
+        }
+    }
 
     /// 一张假的桌面，上面放一个示例窗口。
-    private static func desktop() -> CGImage? {
+    static func desktop() -> CGImage? {
         guard let context = bitmap(Int(size.width)*2, Int(size.height)*2) else { return nil }
         context.translateBy(x: 0, y: size.height*2)
         context.scaleBy(x: 2, y: -2)
@@ -31,47 +48,13 @@ enum Illustration {
             fill(CGRect(x: window.minX + 12 + CGFloat(i)*18, y: window.minY + 10, width: 10, height: 10),
                  color, radius: 5)
         }
-        text(L("周报 · 本周进展", "Weekly update"), CGPoint(x: window.minX + 32, y: window.minY + 52), 22, bold: true)
-        text(L("1. 截图流程改为原地标注", "1. Annotate where you capture"), CGPoint(x: window.minX + 32, y: window.minY + 100), 15)
-        text(L("2. 新增区域录屏与贴图", "2. Area recording and pins"), CGPoint(x: window.minX + 32, y: window.minY + 128), 15)
-        text(L("3. 支持自定义快捷键", "3. Custom shortcuts"), CGPoint(x: window.minX + 32, y: window.minY + 156), 15)
+        text(L("客户回访记录", "Customer notes"), CGPoint(x: window.minX + 32, y: window.minY + 52), 22, bold: true)
+        text(first, CGPoint(x: window.minX + 32, y: window.minY + 100), 15)
+        text(L("2. 新版页面的反馈不错，继续收集", "2. The new page got good feedback"), CGPoint(x: window.minX + 32, y: window.minY + 128), 15)
+        text(phone.label + phone.value, CGPoint(x: window.minX + 32, y: window.minY + 156), 15)
+        text(email.label + email.value, CGPoint(x: window.minX + 32, y: window.minY + 184), 15)
         NSGraphicsContext.restoreGraphicsState()
         return context.makeImage()
-    }
-
-    private static func overlay(_ prepare: (OverlayView) -> Void) -> NSImage {
-        let empty = NSImage(size: size)
-        guard let image = desktop() else { return empty }
-        let view = OverlayView(size: size, image: image, scale: 2,
-                               windows: [Target(rect: window, name: L("示例应用", "Sample app"), pid: -1)], origin: .zero)
-        let host = OverlayPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless],
-                                backing: .buffered, defer: false)
-        host.isReleasedWhenClosed = false
-        host.contentView = view
-        prepare(view)
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return empty }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        let result = NSImage(size: size)
-        result.addRepresentation(rep)
-        return result
-    }
-
-    static func hover() -> NSImage {
-        overlay { $0.track(CGPoint(x: 470, y: 230)) }
-    }
-
-    static func annotate() -> NSImage {
-        overlay { view in
-            view.select(window)
-            view.perform(.tool(.arrow))
-            guard let canvas = view.canvas else { return }
-            canvas.commit(Mark(tool: .rectangle, color: .systemRed, line: 6,
-                               points: [CGPoint(x: 52, y: 248), CGPoint(x: 440, y: 306)]))
-            canvas.commit(Mark(tool: .arrow, color: .systemRed, line: 6,
-                               points: [CGPoint(x: 700, y: 400), CGPoint(x: 456, y: 290)]))
-            canvas.commit(Mark(tool: .text, color: .systemRed, line: 6,
-                               points: [CGPoint(x: 660, y: 410)], label: L("这条重点讲", "Focus on this")))
-        }
     }
 
     static func menu() -> NSImage {
@@ -141,6 +124,72 @@ enum Illustration {
     }
 }
 
+extension Illustration {
+    /// 最后一页的小抄。
+    static func summary() -> NSImage {
+        NSImage(size: size, flipped: true) { bounds in
+            let ink = Theme.ink
+            Draw.box(bounds, ink.tint, 12)
+            func key(_ id: String, _ other: String) -> String {
+                let label = Hotkeys.label(for: id)
+                return label.isEmpty ? other : label
+            }
+            let menu = L("菜单栏", "Menu bar")
+            let columns: [(String, [(String, String)])] = [
+                (L("每次截图", "Every capture"), [
+                    (key("capture", menu), L("呼出截图", "Start a capture")),
+                    (L("单击 / 拖动", "Click / drag"), L("框住窗口或自己画", "Frame a window or an area")),
+                    (L("拖过文字", "Drag over text"), L("复制文字", "Copy the text")),
+                    (L("回车 / 双击", "Return / 2×click"), L("复制图片并结束", "Copy the image, done")),
+                    ("Esc", L("放弃", "Discard"))]),
+                (L("用得上时", "When you need it"), [
+                    ("1 – 9", L("标注、马赛克、遮挡", "Annotate, pixelate, cover")),
+                    ("M", L("自动打码", "Auto mask")),
+                    (L("长图 · 录屏", "Scroll · Record"), L("点工具条上的按钮", "Buttons on the toolbar")),
+                    (L("钉住  P", "Pin  P"), L("贴在屏幕最上层", "Keep it on top")),
+                    (key("library", menu), L("打开截图库", "Open the library"))])]
+            for (i, column) in columns.enumerated() {
+                let card = CGRect(x: 24 + CGFloat(i)*380, y: 24, width: 372, height: bounds.height - 48)
+                Draw.box(card, ink.bg, 14)
+                Draw.box(card.insetBy(dx: 0.5, dy: 0.5), ink.rule, 14, stroke: 1)
+                Draw.text(column.0, card.minX + 24, card.minY + 36, 16, ink.text, .semibold)
+                for (j, row) in column.1.enumerated() {
+                    let y = card.minY + 90 + CGFloat(j)*64
+                    let cap = CGRect(x: card.minX + 24, y: y - 17, width: Draw.width(row.0, 13, .semibold) + 24, height: 34)
+                    Draw.box(cap.offsetBy(dx: 0, dy: 2), ink.soft, 9)
+                    Draw.box(cap, ink.side, 9)
+                    Draw.box(cap.insetBy(dx: 0.5, dy: 0.5), ink.rule, 9, stroke: 1)
+                    Draw.text(row.0, cap.minX + 12, cap.midY, 13, ink.accent, .semibold)
+                    Draw.text(row.1, card.minX + 172, y, 13.5, ink.text, width: 190)
+                }
+            }
+            return true
+        }
+    }
+}
+
+/// 练习进度，一步一格。
+private final class Track: NSView {
+    var done = 0 { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        let count = CGFloat(Practice.Step.allCases.count), width = (bounds.width - (count - 1)*6)/count
+        for i in 0..<Int(count) {
+            Draw.box(CGRect(x: CGFloat(i)*(width + 6), y: 0, width: width, height: bounds.height),
+                     i < done ? Theme.ink.accent : i == done ? Theme.ink.accent.withAlphaComponent(0.4) : Theme.ink.rule, bounds.height/2)
+        }
+    }
+}
+
+/// 双击结束要在事件分发之前判断，和截图时的 OverlayPanel 一样；只管落在练习场里的点击。
+private final class GuideWindow: NSWindow {
+    weak var practice: Practice?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, let practice, let overlay = practice.overlay,
+           practice.bounds.contains(practice.convert(event.locationInWindow, from: nil)), overlay.intercept(event) { return }
+        super.sendEvent(event)
+    }
+}
+
 /// 首次安装的使用引导。随时可以跳过；授权时系统要求重开应用的话，下次从同一页继续。
 final class Welcome: NSObject, NSWindowDelegate {
     static var store = UserDefaults.standard
@@ -149,13 +198,17 @@ final class Welcome: NSObject, NSWindowDelegate {
         set { store.set(newValue, forKey: CA_KEY_ONBOARDED) }
     }
     static let permissionPage = 1
-    static let pageCount = 5
+    static let practicePage = 2
+    static let pageCount = 4
 
     let window: NSWindow
     private(set) var page = 0
+    let practice = Practice()
     private let picture = NSImageView()
+    private let track = Track()
     private let heading = NSTextField(labelWithString: "")
     private let body = NSTextField(wrappingLabelWithString: "")
+    private let note = NSTextField(labelWithString: "")
     private let dots = NSTextField(labelWithString: "")
     private let grant = ThemedButton("", target: nil, action: nil)
     private let next = ThemedButton(L("下一步", "Next"), primary: true, target: nil, action: nil)
@@ -169,28 +222,37 @@ final class Welcome: NSObject, NSWindowDelegate {
 
     init(app: URL = Bundle.main.bundleURL, startAt: Int? = nil) {
         self.app = app
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 540),
-                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let guide = GuideWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 653),
+                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        guide.practice = practice
+        window = guide
         super.init()
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         Theme.style(window)
         let root = window.contentView!
-        picture.frame = NSRect(x: 30, y: 210, width: 540, height: 313)
+        picture.frame = NSRect(origin: NSPoint(x: 30, y: 174), size: Illustration.size)
+        practice.frame = picture.frame
+        practice.changed = { [weak self] in self?.describe() }
+        practice.finished = { [weak self] in self?.go(Self.pageCount - 1) }
+        track.frame = NSRect(x: 30, y: 160, width: 800, height: 4)
         picture.imageScaling = .scaleProportionallyUpOrDown
         heading.font = .systemFont(ofSize: 19, weight: .semibold)
-        heading.frame = NSRect(x: 30, y: 176, width: 540, height: 26)
+        heading.frame = NSRect(x: 30, y: 124, width: 690, height: 26)
         body.font = .systemFont(ofSize: 13)
         body.textColor = Theme.ink.quiet
         heading.textColor = Theme.ink.text
-        body.frame = NSRect(x: 30, y: 92, width: 540, height: 78)
+        body.frame = NSRect(x: 30, y: 78, width: 800, height: 40)
+        note.font = .systemFont(ofSize: 13, weight: .medium)
+        note.lineBreakMode = .byTruncatingTail
+        note.frame = NSRect(x: 30, y: 54, width: 800, height: 18)
         grant.target = self
         grant.action = #selector(askPermission)
-        grant.frame = NSRect(x: 30, y: 56, width: 190, height: 32)
+        grant.frame = NSRect(x: 142, y: 12, width: 190, height: 32)
         dots.alignment = .center
         dots.textColor = Theme.ink.accent
-        dots.frame = NSRect(x: 220, y: 20, width: 160, height: 18)
+        dots.frame = NSRect(x: 350, y: 20, width: 160, height: 18)
         skipper.target = self
         skipper.action = #selector(skip)
         skipper.isBordered = false
@@ -198,18 +260,17 @@ final class Welcome: NSObject, NSWindowDelegate {
         skipper.frame = NSRect(x: 22, y: 16, width: 90, height: 26)
         back.target = self
         back.action = #selector(previous)
-        back.frame = NSRect(x: 384, y: 12, width: 90, height: 32)
-        next.keyEquivalent = "\r"
+        back.frame = NSRect(x: 612, y: 12, width: 96, height: 32)
         next.target = self
         next.action = #selector(forward)
-        next.frame = NSRect(x: 478, y: 12, width: 100, height: 32)
+        next.frame = NSRect(x: 714, y: 12, width: 116, height: 32)
         let languages = LanguageSwitch()
-        languages.setFrameOrigin(NSPoint(x: 600 - 30 - LanguageSwitch.size.width, y: 58))
-        for v: NSView in [picture, heading, body, grant, dots, skipper, back, next, languages] { root.addSubview(v) }
+        languages.setFrameOrigin(NSPoint(x: 860 - 30 - LanguageSwitch.size.width, y: 122))
+        for v: NSView in [picture, practice, track, heading, body, note, grant, dots, skipper, back, next, languages] { root.addSubview(v) }
         languageObserver = NotificationCenter.default.addObserver(forName: Language.changed, object: nil, queue: nil) {
             [weak self] _ in
             guard let self else { return }
-            self.go(self.page)
+            if self.page == Self.practicePage { self.practice.go(self.practice.step) } else { self.go(self.page) }
         }
         go(startAt ?? Self.store.integer(forKey: "onboardingStep"))
     }
@@ -225,6 +286,7 @@ final class Welcome: NSObject, NSWindowDelegate {
     }
     // 只有用户关窗或点跳过才算结束；进程被系统重启时不会走到这里。
     func windowWillClose(_ notification: Notification) {
+        practice.stop()
         Self.done = true
         Self.store.removeObject(forKey: "onboardingStep")
         closed?()
@@ -232,53 +294,91 @@ final class Welcome: NSObject, NSWindowDelegate {
 
     func permissionGranted() {
         granted = true
-        if page == Self.permissionPage { go(page) }
+        if page != Self.practicePage { go(page) }
+    }
+
+    /// 按了截图快捷键。正在练习就交给练习场，返回 true；窗口不在前面时照常截图。
+    func summon() -> Bool {
+        guard page == Self.practicePage, window.isKeyWindow else { return false }
+        practice.summon()
+        return true
     }
 
     func go(_ index: Int) {
         page = min(max(index, 0), Self.pageCount - 1)
         Self.store.set(page, forKey: "onboardingStep")
+        let practicing = page == Self.practicePage
+        practice.isHidden = !practicing
+        track.isHidden = !practicing
+        picture.isHidden = practicing
+        picture.image = page == 0 ? Illustration.menu() : page == Self.permissionPage ? Illustration.permission(app: app)
+            : practicing ? nil : Illustration.summary()
+        if practicing { practice.go(.summon) } else { practice.stop(); window.makeFirstResponder(nil); describe() }
+    }
+
+    /// 按当前页面和练习进度更新文字与按钮。
+    private func describe() {
         window.title = L("欢迎使用 CaptureAnything", "Welcome to CaptureAnything")
         skipper.title = L("跳过引导", "Skip Guide")
         back.title = L("上一步", "Back")
         let capture = Hotkeys.label(for: "capture")
         let trigger = capture.isEmpty ? L("菜单里的「截图」", "Capture in the menu") : capture
-        let content: (NSImage, String, String)
+        let last = page == Self.pageCount - 1, temporary = Self.temporary(app)
+        let content: (String, String)
         switch page {
         case 0:
-            content = (Illustration.menu(), L("它待在菜单栏里", "It lives in the menu bar"),
+            content = (L("它待在菜单栏里", "It lives in the menu bar"),
                        L("平时没有窗口。点右上角的取景框图标，或按快捷键开始。\n截图、识别和保存都在这台 Mac 上完成。", "There's usually no window. Click the viewfinder icon at the top right, or press a shortcut.\nCapturing, reading text and saving all happen on this Mac."))
         case Self.permissionPage:
-            content = (Illustration.permission(app: app), granted ? L("屏幕录制权限已开启", "Screen Recording is allowed") : L("允许录制屏幕", "Allow screen recording"),
-                       Self.temporary(app) ? L("请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。", "First drag the app into Applications and open it from there, then allow access.")
-                       : granted ? L("可以继续了。", "You can continue.")
-                       : L("系统要求授权后才能截图。点下面的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。", "macOS needs your permission before any capture. The button opens System Settings with an icon beside it: drag that into the list and turn it on."))
-        case 2:
-            content = (Illustration.hover(), L("指向哪里，就框住哪里", "Point, and it's framed"),
-                       L("按 \(trigger) 后，指针下的窗口会自动高亮：单击选中。\n也可以按住拖动自定义范围，或按空格截整个屏幕。", "Press \(trigger) and the window under the pointer lights up: click to pick it.\nOr drag your own area, or press Space for the whole screen."))
-        case 3:
-            content = (Illustration.annotate(), L("框好以后，再决定做什么", "Frame first, decide after"),
-                       L("图里的文字拖过即复制，双击或回车复制图片。长图、录屏、钉住、另存点按钮。\n数字键 1–9 切换标注工具，Esc 放弃。", "Drag over text to copy it; double-click or Return copies the image. Scroll, record, pin and save are buttons.\nKeys 1–9 pick a tool; Esc discards."))
+            content = (granted ? L("屏幕录制权限已开启", "Screen Recording is allowed") : L("允许录制屏幕", "Allow screen recording"),
+                       temporary ? L("请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。", "First drag the app into Applications and open it from there, then allow access.")
+                       : granted ? L("可以继续了。接下来动手练一遍，大约一分钟。", "You can continue. Next, a hands-on practice of about a minute.")
+                       : L("系统要求授权后才能截图。点下面的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。\n也可以先点「下一步」动手练习，练习不需要权限。", "macOS asks for this before any capture. Open System Settings below, drag the icon into the list and turn it on.\nOr click Next to practise first; practising needs no permission."))
+        case Self.practicePage:
+            content = ("\(practice.step.rawValue + 1) / \(Practice.Step.allCases.count)   " + practice.title, practice.detail)
         default:
-            let key = Hotkeys.label(for: "library")
-            content = (Illustration.menu(), L("可以开始了", "You're ready"),
-                       L("只需要记住 \(trigger)。\(key.isEmpty ? "" : "截图库是 \(key)。")\n快捷键、外观和框选颜色可在菜单的「设置…」里修改，这份引导也能再次打开。", "All you need is \(trigger). \(key.isEmpty ? "" : "\(key) opens the library.")\nChange shortcuts, theme and border color under Settings in the menu, where this guide is too."))
+            content = granted ? (L("可以开始了", "You're ready"),
+                       L("现在按 \(trigger) 截一张真的试试。\n快捷键、外观和框选颜色在菜单的「设置…」里改；忘了怎么用，菜单里的「使用引导…」可以再练一遍。", "Press \(trigger) and capture something real.\nShortcuts, theme and border color are under Settings in the menu. Getting Started is there too if you want to practise again."))
+                : (L("就差一步：允许录制屏幕", "One thing left: allow screen recording"),
+                   temporary ? L("请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。", "First drag the app into Applications and open it from there, then allow access.")
+                   : L("系统要求授权后才能真正截图。点下面的按钮打开系统设置，把图标拖进列表、打开开关。\n之后按 \(trigger) 就能用。", "macOS needs your permission before a real capture. The button opens System Settings: drag the icon into the list and turn it on.\nThen press \(trigger)."))
         }
-        picture.image = content.0
-        heading.stringValue = content.1
-        body.stringValue = content.2
-        grant.isHidden = page != Self.permissionPage || Self.temporary(app)
-        grant.title = granted ? L("✓ 已授权", "✓ Allowed") : L("打开系统设置并授权", "Open System Settings")
-        grant.isEnabled = !granted
+        heading.stringValue = content.0
+        body.stringValue = content.1
+        let practicing = page == Self.practicePage
+        note.isHidden = !practicing
+        note.stringValue = practice.note
+        note.textColor = practice.note.hasPrefix("✓") ? Theme.ink.success : Theme.ink.accent
+        track.done = practice.step.rawValue + (practice.paused ? 1 : 0)
+        // 最后一页授过权后，这个位置换成「再练一遍」。
+        let again = last && granted
+        grant.isHidden = practicing || page == 0 || (temporary && !again)
+        grant.title = again ? L("再练一遍", "Practise Again") : granted ? L("✓ 已授权", "✓ Allowed") : L("打开系统设置并授权", "Open System Settings")
+        grant.isEnabled = again || !granted
         back.isHidden = page == 0
-        next.title = page == Self.pageCount - 1 ? L("开始使用", "Get Started") : L("下一步", "Next")
+        // 练习时回车要留给截图界面，只有停下来等「继续」才归按钮。
+        let waiting = practicing && !practice.paused
+        next.title = waiting ? L("跳过这步", "Skip Step") : practicing ? L("继续", "Continue") : last ? L("开始使用", "Get Started") : L("下一步", "Next")
+        // 练完了还没授权，最该点的是授权。
+        grant.primary = last && !granted && !temporary
+        next.primary = !waiting && !grant.primary
+        skipper.isHidden = last
+        next.keyEquivalent = waiting || grant.primary ? "" : "\r"
+        grant.keyEquivalent = grant.primary ? "\r" : ""
         dots.stringValue = (0..<Self.pageCount).map { $0 == page ? "●" : "○" }.joined(separator: " ")
     }
 
     @objc func forward() {
-        if page == Self.pageCount - 1 { window.close() } else { go(page + 1) }
+        if page == Self.practicePage { practice.advance() }
+        else if page == Self.pageCount - 1 { window.close() } else { go(page + 1) }
     }
-    @objc private func previous() { go(page - 1) }
+    @objc private func previous() {
+        if page == Self.practicePage && practice.previous() { return }
+        go(page - 1)
+        if page == Self.practicePage { practice.go(Practice.Step.allCases.last!) }   // 从总结退回来，接着最后一步
+    }
     @objc func skip() { window.close() }
-    @objc private func askPermission() { authorize?() }
+    @objc private func askPermission() {
+        if granted { go(Self.practicePage) } else { authorize?() }
+    }
 }

@@ -182,6 +182,7 @@ func checkOverlay() throws {
     try checkHotkeys()
     try checkUpdater()
     try checkOnboarding()
+    try checkPractice()
     try checkDesign()
     try checkTextResult()
     try checkScrolling()
@@ -387,6 +388,185 @@ func checkOnboarding() throws {
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
     }
     precondition(answered != nil, "permission probe answers")
+}
+
+/// 动手练习：用真实的鼠标、键盘事件从头走到尾。不碰剪贴板和截图库，走错、放弃、跳过都能接着来。
+func checkPractice() throws {
+    let suite = "capture-test-\(UUID().uuidString)", before = Language.forced, real = Store.root
+    Welcome.store = UserDefaults(suiteName: suite)!
+    Store.root = FileManager.default.temporaryDirectory.appendingPathComponent("capture-practice-\(UUID().uuidString)")
+    let board = NSPasteboard.withUniqueName(), usual = clipboard
+    clipboard = board
+    defer {
+        Welcome.store.removePersistentDomain(forName: suite); Welcome.store = .standard
+        clipboard = usual; board.releaseGlobally()
+        Language.forced = before; Store.root = real
+    }
+    let copies = board.changeCount
+    func render(_ guide: Welcome, _ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"], let view = guide.window.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.wantsLayer = true
+        view.layer?.backgroundColor = Theme.ink.bg.cgColor
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(Language.chinese ? "zh" : "en")-\(name).png"))
+    }
+    for chinese in [true, false] {
+        Language.forced = chinese
+        let guide = Welcome(app: URL(fileURLWithPath: "/Applications/CaptureAnything.app"), startAt: Welcome.practicePage)
+        let practice = guide.practice
+        // 窗口不显示就收不到鼠标事件；透明着放，不打扰屏幕。
+        guide.window.alphaValue = 0
+        guide.window.orderFrontRegardless()
+        func wait(_ what: String, _ done: () -> Bool) {
+            let limit = Date().addingTimeInterval(10)
+            while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            if !done() { print("TIMEOUT: \(what) · step=\(practice.step) note=\(practice.note) offset=\(practice.page.offset) rows=\(practice.session?.rows ?? -1) \(practice.session?.caption.stringValue ?? "")") }
+            precondition(done(), what)
+        }
+        func send(_ type: NSEvent.EventType, _ p: CGPoint, _ clicks: Int = 1) {
+            guide.window.sendEvent(NSEvent.mouseEvent(with: type, location: practice.convert(p, to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: guide.window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!)
+        }
+        func drag(_ a: CGPoint, _ b: CGPoint) {
+            send(.leftMouseDown, a)
+            for t in [0.3, 0.7, 1] as [CGFloat] { send(.leftMouseDragged, CGPoint(x: a.x + (b.x-a.x)*t, y: a.y + (b.y-a.y)*t)) }
+            send(.leftMouseUp, b)
+        }
+        func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: guide.window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: code)!
+            if !guide.window.performKeyEquivalent(with: event) { guide.window.firstResponder?.keyDown(with: event) }
+        }
+        // 每次换文字都看一眼放不放得下，两种语言长短不同。
+        func fits() {
+            for case let label as NSTextField in guide.window.contentView!.subviews where !label.isHidden {
+                let need = label.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: label.frame.width, height: 1000))
+                let fine = need.height <= label.frame.height + 1 && (label.maximumNumberOfLines != 1 || need.width <= label.frame.width)
+                if !fine { print("CUT OFF: \(label.stringValue)") }
+                precondition(fine, "guide text is cut off")
+            }
+        }
+        let describe = practice.changed
+        practice.changed = { describe?(); fits() }
+        for page in [0, Welcome.permissionPage, Welcome.practicePage] { guide.go(page); fits() }
+        precondition(practice.step == .summon && practice.idle && !practice.isHidden, "starts by asking for the shortcut")
+        precondition(!guide.summon(), "a guide in the background leaves the shortcut alone")
+        try render(guide, "1-summon")
+        practice.summon()
+        precondition(practice.step == .frame && practice.overlay != nil, "the shortcut opens the capture view")
+
+        // 框小了不算；右键重来，再单击窗口。
+        practice.overlay!.track(CGPoint(x: 400, y: 200))
+        try render(guide, "2-frame")
+        drag(CGPoint(x: 200, y: 130), CGPoint(x: 260, y: 160))
+        precondition(practice.step == .frame && !practice.note.isEmpty && !practice.note.hasPrefix("✓"), "a small area gets a hint")
+        send(.rightMouseDown, CGPoint(x: 230, y: 145))
+        precondition(practice.overlay?.selection == nil, "right-click starts over")
+        send(.leftMouseDown, CGPoint(x: 400, y: 200)); send(.leftMouseUp, CGPoint(x: 400, y: 200))
+        precondition(practice.step == .text && practice.overlay?.selection == Illustration.window, "one click frames the window")
+
+        wait("text is recognised") { practice.overlay?.live?.isEmpty == false }
+        try render(guide, "3-text")
+        let line = Illustration.sentence
+        drag(CGPoint(x: line.minX + 4, y: line.midY), CGPoint(x: line.minX + 190, y: line.midY))
+        precondition(practice.step == .draw && practice.note.hasPrefix("✓"), "dragging over text counts: \(practice.note)")
+
+        // 刚划过文字时 Esc 只作解释；再按才是放弃：回到呼出画面，再呼出来还在这一步。
+        key("\u{1b}", 53)
+        precondition(practice.step == .draw && practice.overlay?.pickedText == "", "leaving with copied text is explained")
+        key("\u{1b}", 53)
+        precondition(practice.idle && practice.step == .draw && practice.overlay == nil, "Esc discards but keeps the step")
+        try render(guide, "4-discarded")
+        practice.summon()
+        precondition(practice.step == .draw && practice.overlay?.selection == Illustration.window, "and it resumes there")
+        // 回车和其他出口都不会提前结束练习。
+        key("\r", 36)
+        for action in [ToolbarAction.ocr, .record, .pin, .save] { practice.overlay!.perform(action) }
+        precondition(practice.step == .draw && practice.overlay != nil && practice.result == nil, "other exits only explain themselves")
+        try render(guide, "4-draw")
+        key("1", 18)
+        drag(CGPoint(x: 165, y: 112), CGPoint(x: 420, y: 152))
+        precondition(practice.step == .mask && practice.overlay!.canvas!.marks.count == 1, "drawing counts")
+
+        // 只盖住电话不算完。
+        key("9", 25)
+        let phone = Illustration.secrets[0].insetBy(dx: -4, dy: -4)
+        drag(phone.origin, CGPoint(x: phone.maxX, y: phone.maxY))
+        precondition(practice.step == .mask && !practice.note.hasPrefix("✓") && !practice.note.isEmpty, "one of two is not enough")
+        key("z", 6, .command)
+        precondition(practice.overlay!.canvas!.marks.count == 1, "undo works here too")
+        key("m", 46)
+        let hint = practice.note
+        wait("masks are proposed") { practice.overlay?.canvas?.reviewing == true }
+        precondition(practice.step == .mask && practice.note != hint, "proposals have to be confirmed")
+        try render(guide, "5-mask")
+        key("\r", 36)
+        precondition(practice.step == .finish && practice.overlay != nil, "Return confirms the masks, nothing else: \(practice.note)")
+        try render(guide, "6-finish")
+        key("\r", 36)
+        precondition(practice.step == .paste && practice.overlay == nil && !practice.paused, "Return finishes")
+        let read = try TextReader.read(practice.result!)
+        precondition(practice.result!.width == Int(Illustration.window.width)*2 && !read.contains("13800138000") && !read.contains("demo@"),
+                     "the copied image has no secrets: \(read)")
+        try render(guide, "7-paste")
+        key("v", 9, .command)
+        precondition(practice.paused, "⌘V pastes")
+        try render(guide, "7-pasted")
+
+        guide.forward()
+        precondition(practice.step == .scroll && practice.overlay?.selection == practice.page.frame, "the page is framed already")
+        try render(guide, "8-scroll")
+        key("l", 37)
+        guard let session = practice.session else { preconditionFailure("scrolling starts") }
+        wait("first frame") { session.rows > 0 }
+        // 没滚就点完成：重来一次。
+        session.finish()
+        precondition(practice.session == nil && !practice.paused && practice.overlay != nil, "nothing scrolled, try again")
+        key("l", 37)
+        let again = practice.session!
+        wait("first frame again") { again.rows > 0 }
+        try render(guide, "8-scrolling")
+        // 使劲滚：限速之后也接得上。
+        let bottom = LongPage.length - practice.page.bounds.height
+        wait("the page scrolls to the end") {
+            practice.page.roll(400, at: ProcessInfo.processInfo.systemUptime)
+            return practice.page.offset == bottom && again.rows == Int(LongPage.length)*2
+        }
+        again.finish()
+        wait("the long image arrives") { practice.paused }
+        precondition(practice.result?.height == Int(LongPage.length)*2, "every row is there: \(practice.result?.height ?? 0)")
+        try render(guide, "8-scrolled")
+        guide.forward()
+        precondition(guide.page == Welcome.pageCount - 1 && practice.isHidden, "practice leads to the summary")
+        fits()
+        try render(guide, "9-summary")
+        guide.permissionGranted()
+        fits()
+        try render(guide, "9-summary-granted")
+
+        // 每一步都能跳过；长图进行到一半关窗也不留东西。
+        guide.go(Welcome.practicePage)
+        for step in Practice.Step.allCases {
+            precondition(practice.step == step && !practice.paused, "skipping goes one step at a time")
+            guide.forward()
+        }
+        precondition(guide.page == Welcome.pageCount - 1, "skipping reaches the summary")
+        guide.go(Welcome.practicePage)
+        practice.go(.scroll)
+        practice.overlay!.perform(.scroll)
+        let left = practice.session!
+        Language.chinese.toggle()
+        precondition(practice.session == nil && practice.step == .scroll && practice.overlay != nil, "switching language restarts the step")
+        practice.overlay!.perform(.scroll)
+        guide.skip()
+        precondition(practice.session == nil && practice.overlay == nil && !left.hud.isVisible && Welcome.done, "closing cleans up")
+        Welcome.done = false
+    }
+    precondition(board.changeCount == copies && Store.list().isEmpty, "practice leaves the clipboard and the library alone")
+    print("PASS: hands-on practice, step by step, in both languages")
 }
 
 // 外观：四款皮肤、框选颜色、主窗口的两个页面。用独立偏好域。

@@ -166,6 +166,8 @@ final class Toolbar: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    func frame(of action: ToolbarAction) -> CGRect? { buttons.first { $0.action == action }?.frame }
+
     func show(tool: Tool?, color: Int, width: Int, canUndo: Bool, canRedo: Bool, reviewing: Bool, busy: Bool,
               status: String) {
         self.status = status

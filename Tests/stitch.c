@@ -67,6 +67,24 @@ static void stays(Page page,int w,int h){
     assert(sa_height(s)==h);
     sa_free(s); free(buffer);
 }
+/* The end of a page: blank above the first line of one screen and below the last
+   line of the next. The two blanks match each other, yet the text settles it. */
+static uint32_t ending(int x,int y,int top){return y+top>=70 && y+top<460?words(x,y+top):0xffffffff;}
+/* Two passages far apart: all that two screens share is the blank between. */
+static uint32_t apart(int x,int y,int top){return y+top<380 || y+top>=800?words(x,y+top):0xffffffff;}
+static void blanks(void){
+    int w=800,h=480;
+    uint32_t *buffer=malloc((size_t)w*h*4);
+    for(int step=74;step<=110;step+=4){
+        SAStitch *s=sa_new(w,h);
+        assert(show(s,buffer,w,h,ending,0)==h && show(s,buffer,w,h,ending,step)==step);
+        sa_free(s);
+        s=sa_new(w,h);
+        assert(show(s,buffer,w,h,apart,0)==h && show(s,buffer,w,h,apart,320+step)==-1 && sa_height(s)==h);
+        sa_free(s);
+    }
+    free(buffer);
+}
 /* A wide capture stops on memory, not rows, and keeps what it has. */
 static void budget(void){
     int w=4000,h=1200,top=0,added;
@@ -106,7 +124,8 @@ int main(void){
     follows(red_blue,W,H); follows(magenta_green,W,H); follows(faint,W,H);
     follows(narrow,3400,H); follows(narrow_header,3400,H);
     stays(icon,3400,H); stays(ticker,3400,H); stays(shimmer,W,H);
+    blanks();
     budget();
     puts("PASS: BGRA pixels, sticky bars, duplicate, reverse, jump, recovery, ambiguity, bounds");
-    puts("PASS: equal brightness, faint and narrow text, animations on still pages, memory budget");
+    puts("PASS: equal brightness, faint and narrow text, animations on still pages, blank page ends, memory budget");
 }

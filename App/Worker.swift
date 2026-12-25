@@ -132,6 +132,7 @@ final class App: NSObject, NSApplicationDelegate {
         default: break
         }
         guard command == "capture" else { return }
+        if welcome?.summon() == true { return }   // 正在引导里练习
         if scrolling != nil { notify(L("请先完成或取消滚动截屏", "Finish or cancel the scrolling capture first")); return }
         start()
     }
@@ -536,7 +537,7 @@ final class App: NSObject, NSApplicationDelegate {
             if !guide.granted {
                 Permission.screen.probe { [weak guide] granted in if granted { guide?.permissionGranted() } }
             }
-        } else if let page { welcome?.go(page) }
+        } else if let page, welcome?.page != Welcome.pageCount - 1 { welcome?.go(page) }   // 最后一页也能授权，不用退回去
         windowsChanged()
         welcome?.show()
     }
