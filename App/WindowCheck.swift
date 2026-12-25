@@ -363,7 +363,7 @@ func checkOnboarding() throws {
     defer { Theme.store.removePersistentDomain(forName: plain); Theme.store = themes }
     for page in 0...Welcome.practicePage {
         var looks = Set<Data>()
-        for skin in Skin.allCases {
+        for skin in Skin.allCases { autoreleasepool {
             Theme.skin = skin
             let dressed = Welcome(app: app, startAt: page), view = dressed.window.contentView!
             if page == Welcome.practicePage { dressed.go(page) }
@@ -372,7 +372,7 @@ func checkOnboarding() throws {
             view.cacheDisplay(in: view.bounds, to: rep)
             looks.insert(rep.tiffRepresentation!)
             dressed.practice.stop()
-        }
+        } }
         precondition(looks.count == 1, "page \(page) ignores the theme")
     }
     Theme.skin = .rose
@@ -492,6 +492,14 @@ func checkFilm() throws {
     weak var gone: Film?
     autoreleasepool { let other = Film(); gone = other; other?.player.isMuted = true; other?.play(); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); other?.pause() }
     wait("a closed film is released") { gone == nil }
+    // 从授权页打开用不着短片，翻回去才准备，而且只准备一次。
+    let later = Welcome(app: URL(fileURLWithPath: "/Applications/CaptureAnything.app"), startAt: Welcome.permissionPage)
+    precondition(later.film == nil, "no video until its page opens")
+    later.go(Welcome.filmPage)
+    let made = later.film
+    precondition(made != nil && !made!.isHidden, "the video is there on its page")
+    later.go(Welcome.permissionPage); later.go(Welcome.filmPage)
+    precondition(later.film === made, "the same video when paging back")
     print("PASS: getting started film plays, pauses, seeks and ends")
 }
 

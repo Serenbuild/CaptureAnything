@@ -216,7 +216,8 @@ final class Welcome: NSObject, NSWindowDelegate {
     let window: NSWindow
     private(set) var page = 0
     let practice = Practice()
-    let film = Film()
+    /// 翻到短片那一页才准备：从授权页、练习页打开时用不着解码视频。
+    private(set) var film: Film?
     private var filmNote = ""
     private let picture = NSImageView()
     private let track = Track()
@@ -254,8 +255,6 @@ final class Welcome: NSObject, NSWindowDelegate {
         practice.frame = picture.frame
         practice.changed = { [weak self] in self?.describe() }
         practice.finished = { [weak self] in self?.go(Self.lastPage) }
-        film?.setFrameOrigin(NSPoint(x: 30, y: picture.frame.maxY - 450))
-        film?.changed = { [weak self] in if self?.page == Self.filmPage { self?.describe() } }
         track.frame = NSRect(x: 30, y: 172, width: 800, height: 4)
         divider.frame = NSRect(x: 0, y: 166, width: 860, height: 9)
         picture.imageScaling = .scaleProportionallyUpOrDown
@@ -281,7 +280,7 @@ final class Welcome: NSObject, NSWindowDelegate {
         for quiet in [skipper, aside] { quiet.isBordered = false; quiet.contentTintColor = Ink.guide.quiet }
         let languages = LanguageSwitch(ink: .guide)
         languages.setFrameOrigin(NSPoint(x: 860 - 30 - LanguageSwitch.size.width, y: 122))
-        for v: NSView in [divider, picture, practice, film, track, heading, body, note, dots, skipper, aside, again, back, next, languages].compactMap({ $0 }) { root.addSubview(v) }
+        for v: NSView in [divider, picture, practice, track, heading, body, note, dots, skipper, aside, again, back, next, languages] { root.addSubview(v) }
         languageObserver = NotificationCenter.default.addObserver(forName: Language.changed, object: nil, queue: nil) {
             [weak self] _ in
             guard let self else { return }
@@ -299,6 +298,13 @@ final class Welcome: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         if page == Self.filmPage { roll() }
+    }
+    private func loadFilm() {
+        guard film == nil, let film = Film() else { return }
+        film.setFrameOrigin(NSPoint(x: 30, y: picture.frame.maxY - 450))
+        film.changed = { [weak self] in if self?.page == Self.filmPage { self?.describe() } }
+        window.contentView!.addSubview(film, positioned: .above, relativeTo: practice)
+        self.film = film
     }
     /// 翻到短片就放；系统里开了「减弱动态效果」的，等人自己点。
     private func roll() {
@@ -332,6 +338,7 @@ final class Welcome: NSObject, NSWindowDelegate {
         page = min(max(index, 0), Self.practicePage)
         Self.store.set(min(page, Self.lastPage), forKey: "onboardingStep")
         filmNote = ""
+        if page == Self.filmPage { loadFilm() }
         let showing = page == Self.filmPage && film != nil
         film?.isHidden = !showing
         if !showing { film?.pause() }

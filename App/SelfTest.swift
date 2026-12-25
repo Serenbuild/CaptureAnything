@@ -19,7 +19,7 @@ private func watchdog(_ limit: TimeInterval = 300) {
         let lines = ((try? String(contentsOf: report, encoding: .utf8)) ?? "no sample").split(separator: "\n")
             .prefix { !$0.hasPrefix("Binary Images") }   // 后面全是系统库清单
         try? FileManager.default.removeItem(at: report)
-        FileHandle.standardError.write(Data((lines.prefix(300).joined(separator: "\n") +
+        FileHandle.standardError.write(Data((lines.prefix(3000).joined(separator: "\n") +
             "\nFAILED: self-test still running after \(Int(limit)) seconds\n").utf8))
         _exit(1)   // 主线程可能正占着锁，不走正常的退出流程
     }
@@ -27,6 +27,7 @@ private func watchdog(_ limit: TimeInterval = 300) {
 
 func selfTest() throws {
     watchdog()
+    Film.quiet = true
     try checkDocumentStitch()
     let w = 1200, h = 2560
     guard let ctx = bitmap(w,h) else { throw CaptureError.bitmap }

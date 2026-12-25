@@ -11,6 +11,8 @@ final class Film: NSView {
     /// 看完过一遍。
     private(set) var watched = false
     var changed: (() -> Void)?
+    /// 自检时不出声。
+    static var quiet = false
 
     /// 屏幕上这一帧在片子里的时刻；还没有画面时是 nil。
     private(set) var shown: Double?
@@ -28,6 +30,7 @@ final class Film: NSView {
         let item = AVPlayerItem(url: url)
         item.add(output)
         player = AVPlayer(playerItem: item)
+        player.isMuted = Self.quiet
         super.init(frame: CGRect(x: 0, y: 0, width: 800, height: 450))
         wantsLayer = true
         layer?.cornerRadius = 12
