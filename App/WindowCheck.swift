@@ -443,8 +443,8 @@ func checkFilm() throws {
     precondition(guide.page == Welcome.filmPage && !main.primary && main.keyEquivalent.isEmpty, "can't be clicked past by habit")
     click(400, 225)
     precondition(!film.playing, "a click pauses")
-    click(600, 445)
-    wait("the bottom edge seeks") { abs(film.time - film.length*0.75) < 0.5 }
+    click(24 + 752*0.75, 438)
+    wait("the progress bar seeks") { abs(film.time - film.length*0.75) < 0.5 }
     click(768, 32)
     precondition(!film.player.isMuted, "the speaker turns the sound on"); film.player.isMuted = true
     click(400, 225)

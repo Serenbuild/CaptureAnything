@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 
-/// 引导第一页的上手短片。单击暂停或继续，拖底边跳转，右上角关声音；片子在应用包里，不联网。
+/// 引导第一页的上手短片。单击暂停或继续，拖底部的进度条跳转，右上角关声音；片子在应用包里，不联网。
 final class Film: NSView {
     let player: AVPlayer
     /// 看完过一遍。
@@ -80,6 +80,11 @@ private final class Cover: NSView {
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private var speaker: CGRect { CGRect(x: bounds.maxX - 50, y: 14, width: 36, height: 36) }
+    /// 进度条离四边都留出距离：贴边的深色条沿着圆角走，看着像一圈黑边。
+    private var track: CGRect { CGRect(x: 24, y: bounds.maxY - 14, width: bounds.width - 48, height: 4) }
+    /// 片子本身是玫瑰配色，控件跟着片子走，不跟应用的外观；白色衬底让它在深色和满屏红的画面上也看得清。
+    private let ink = Skin.rose.ink
+    private func seek(_ x: CGFloat) { if let film { film.seek(to: film.length * (x - track.minX) / track.width) } }
 
     init() {
         super.init(frame: .zero)
@@ -93,14 +98,13 @@ private final class Cover: NSView {
         guard let film else { return }
         window?.makeFirstResponder(film)
         let p = convert(event.locationInWindow, from: nil)
-        seeking = p.y > bounds.maxY - 22
+        seeking = p.y > track.minY - 10
         if speaker.contains(p) { film.player.isMuted.toggle(); needsDisplay = true }
-        else if seeking { film.seek(to: film.length * p.x / bounds.width) }
+        else if seeking { seek(p.x) }
         else { film.toggle() }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard seeking, let film else { return }
-        film.seek(to: film.length * convert(event.locationInWindow, from: nil).x / bounds.width)
+        if seeking { seek(convert(event.locationInWindow, from: nil).x) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -110,19 +114,27 @@ private final class Cover: NSView {
             symbol(muted ? "speaker.slash.fill" : "speaker.wave.2.fill", in: speaker, 14, NSColor(white: 0.11, alpha: 0.8))
         }
         guard inside || !film.playing else { return }
-        Draw.box(CGRect(x: 0, y: bounds.maxY - 6, width: bounds.width, height: 6), NSColor(white: 0.11, alpha: 0.35))
-        if film.length > 0 { Draw.box(CGRect(x: 0, y: bounds.maxY - 6, width: bounds.width * film.time / film.length, height: 6), Theme.ink.accent) }
+        Draw.box(track.insetBy(dx: -2, dy: -2), .white, 4)
+        Draw.box(track, ink.rule, 2)
+        if film.length > 0 {
+            let done = track.width * min(max(film.time / film.length, 0), 1)
+            Draw.box(CGRect(x: track.minX, y: track.minY, width: done, height: track.height), ink.accent, 2)
+            let knob = CGRect(x: track.minX + done - 6, y: track.midY - 6, width: 12, height: 12)
+            Draw.box(knob.insetBy(dx: -2, dy: -2), .white, 8)
+            Draw.box(knob, ink.accent, 6)
+        }
         if film.atEnd {   // 片尾正中是玫红的键帽，重播按钮换成深色、放到键帽下面
             symbol("arrow.counterclockwise", in: CGRect(x: bounds.midX - 28, y: 268, width: 56, height: 56), 22, NSColor(white: 0.11, alpha: 0.8))
         } else if !film.playing {
-            symbol("play.fill", in: CGRect(x: bounds.midX - 38, y: bounds.midY - 38, width: 76, height: 76), 30, Theme.ink.accent)
+            let button = CGRect(x: bounds.midX - 38, y: bounds.midY - 38, width: 76, height: 76)
+            Draw.box(button.insetBy(dx: -3, dy: -3), .white, 41)
+            symbol("play.fill", in: button, 30, ink.accent)
         }
     }
     private func symbol(_ name: String, in rect: CGRect, _ size: CGFloat, _ back: NSColor) {
         Draw.box(rect, back, rect.height/2)
-        let color = back == Theme.ink.accent ? Theme.ink.onAccent : .white
         guard let icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: size, weight: .semibold).applying(.init(paletteColors: [color]))) else { return }
+            .withSymbolConfiguration(.init(pointSize: size, weight: .semibold).applying(.init(paletteColors: [.white]))) else { return }
         icon.draw(in: CGRect(x: rect.midX - icon.size.width/2, y: rect.midY - icon.size.height/2, width: icon.size.width, height: icon.size.height),
                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
