@@ -1,13 +1,23 @@
 import AppKit
 import AVFoundation
+import QuartzCore
+import VideoToolbox
 
 /// 引导第一页的上手短片。单击暂停或继续，拖底部的进度条跳转，右上角关声音；片子在应用包里，不联网。
+/// 不用 AVPlayerLayer：系统会把视频图层交给显示硬件单独叠加，屏幕上画面四周会露出一圈细黑边，截图里还看不到。
+/// 这里把每一帧当普通图片放进窗口，和其他界面一起合成。
 final class Film: NSView {
     let player: AVPlayer
     /// 看完过一遍。
     private(set) var watched = false
     var changed: (() -> Void)?
 
+    /// 屏幕上这一帧在片子里的时刻；还没有画面时是 nil。
+    private(set) var shown: Double?
+    private let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    private let picture = NSView()
+    private var link: CADisplayLink?
+    private var still = 0
     private let cover = Cover()
     private var ticker: Any?
     private var ender: NSObjectProtocol?
@@ -15,16 +25,26 @@ final class Film: NSView {
     /// 包里没有片子（比如单独运行的测试程序）就返回 nil。
     init?(_ url: URL? = Bundle.main.url(forResource: "Guide", withExtension: "mp4")) {
         guard let url else { return nil }
-        player = AVPlayer(url: url)
+        let item = AVPlayerItem(url: url)
+        item.add(output)
+        player = AVPlayer(playerItem: item)
         super.init(frame: CGRect(x: 0, y: 0, width: 800, height: 450))
         wantsLayer = true
         layer?.cornerRadius = 12
         layer?.masksToBounds = true
+        picture.wantsLayer = true
+        picture.layerContentsRedrawPolicy = .never
+        picture.frame = bounds
+        picture.autoresizingMask = [.width, .height]
+        addSubview(picture)
         cover.film = self
         cover.frame = bounds
         cover.autoresizingMask = [.width, .height]
         addSubview(cover)
         player.actionAtItemEnd = .pause
+        let relay = Relay(self)
+        link = displayLink(target: relay, selector: #selector(Relay.tick(_:)))
+        link?.add(to: .main, forMode: .common)
         ticker = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in self?.update() }
         ender = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main) {
             [weak self] _ in
@@ -33,8 +53,8 @@ final class Film: NSView {
         }
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func makeBackingLayer() -> CALayer { AVPlayerLayer(player: player) }
     deinit {
+        link?.invalidate()
         if let ticker { player.removeTimeObserver(ticker) }
         if let ender { NotificationCenter.default.removeObserver(ender) }
     }
@@ -52,10 +72,37 @@ final class Film: NSView {
     func pause() { player.pause(); update() }
     func toggle() { playing ? pause() : play() }
     func seek(to second: Double) {
-        player.seek(to: CMTime(seconds: min(max(second, 0), length), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: CMTime(seconds: min(max(second, 0), length), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) {
+            [weak self] _ in self?.update()
+        }
         update()
     }
-    private func update() { cover.needsDisplay = true; changed?() }
+    private func update() {
+        still = 0
+        link?.isPaused = false
+        present(CACurrentMediaTime())
+        cover.needsDisplay = true
+        changed?()
+    }
+    /// 把这一刻该显示的画面换上去；停住半秒后不再每帧来问。
+    fileprivate func present(_ host: CFTimeInterval) {
+        let now = output.itemTime(forHostTime: host)
+        var at = CMTime.invalid, image: CGImage?
+        if output.hasNewPixelBuffer(forItemTime: now), let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: &at) {
+            VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
+        }
+        if let image {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            picture.layer?.contents = image
+            CATransaction.commit()
+            shown = at.isValid ? at.seconds : now.seconds
+            still = 0
+        } else if !playing {
+            still += 1
+            if still > 30 && shown != nil { link?.isPaused = true }
+        }
+    }
 
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {
@@ -70,6 +117,13 @@ final class Film: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityLabel() -> String? { playing ? L("暂停上手短片", "Pause the video") : L("播放上手短片", "Play the video") }
     override func accessibilityPerformPress() -> Bool { toggle(); return true }
+}
+
+/// 屏幕刷新的回调会一直持有它的目标，中间隔一层，窗口关了片子才能释放。
+private final class Relay: NSObject {
+    weak var film: Film?
+    init(_ film: Film) { self.film = film }
+    @objc func tick(_ link: CADisplayLink) { film?.present(link.targetTimestamp) }
 }
 
 /// 盖在画面上的控件。播放时只在指针移进来后出现，不挡片子。

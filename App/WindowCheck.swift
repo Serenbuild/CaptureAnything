@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CryptoKit
 
 func checkEditor() throws {
@@ -438,6 +439,9 @@ func checkFilm() throws {
         precondition(film.playing, "plays when its page opens")
     } else { film.play() }
     wait("the film moves") { film.time > 0.5 }
+    wait("the picture follows") { film.shown.map { $0 > 0.3 && abs($0 - film.time) < 0.5 } ?? false }
+    func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layers) }
+    precondition(!layers(film.layer!).contains { $0 is AVPlayerLayer }, "no separate video layer: it shows a black outline on screen")
     let main = guide.window.contentView!.subviews.compactMap { $0 as? ThemedButton }.first { $0.frame.maxX == 830 }!
     guide.forward()
     precondition(guide.page == Welcome.filmPage && !main.primary && main.keyEquivalent.isEmpty, "can't be clicked past by habit")
@@ -445,6 +449,7 @@ func checkFilm() throws {
     precondition(!film.playing, "a click pauses")
     click(24 + 752*0.75, 438)
     wait("the progress bar seeks") { abs(film.time - film.length*0.75) < 0.5 }
+    wait("the paused picture follows the seek") { film.shown.map { abs($0 - film.time) < 0.1 } ?? false }
     click(768, 32)
     precondition(!film.player.isMuted, "the speaker turns the sound on"); film.player.isMuted = true
     click(400, 225)
@@ -464,6 +469,9 @@ func checkFilm() throws {
     wait("it starts over") { film.playing && film.time < 5 }
     guide.skip()
     precondition(!film.playing && Welcome.done, "closing silences it")
+    weak var gone: Film?
+    autoreleasepool { let other = Film(); gone = other; other?.player.isMuted = true; other?.play(); RunLoop.current.run(until: Date().addingTimeInterval(0.3)); other?.pause() }
+    wait("a closed film is released") { gone == nil }
     print("PASS: getting started film plays, pauses, seeks and ends")
 }
 
