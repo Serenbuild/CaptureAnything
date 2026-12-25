@@ -355,6 +355,22 @@ func checkOnboarding() throws {
         guide.go(page)
         try render(guide.window, "welcome-\(page).png")
     }
+    // 还没授权时，右下角的大按钮就是授权，点它不会翻页或关窗；绕开要点旁边的小字。
+    if !guide.granted {
+        var asked = 0, left = false
+        guide.authorize = { asked += 1 }
+        guide.closed = { left = true }
+        for page in [Welcome.permissionPage, Welcome.pageCount - 1] { guide.go(page); guide.forward(); precondition(guide.page == page, "asks first") }
+        precondition(asked == 2 && !left, "the main button asks for the permission")
+        guide.go(Welcome.permissionPage)
+        guide.bypass()
+        precondition(guide.page == Welcome.practicePage && asked == 2, "practising first is fine")
+        guide.permissionGranted()
+        guide.go(Welcome.permissionPage)
+        guide.forward()
+        precondition(guide.page == Welcome.practicePage && asked == 2, "once allowed it is Next again")
+        guide.closed = nil
+    }
     guide.go(Welcome.permissionPage)
     // 模拟系统要求重开应用：窗口没有被用户关闭，下次从授权页继续。
     let resumed = Welcome(app: app)
@@ -445,9 +461,33 @@ func checkPractice() throws {
             for case let label as NSTextField in guide.window.contentView!.subviews where !label.isHidden {
                 let need = label.cell!.cellSize(forBounds: CGRect(x: 0, y: 0, width: label.frame.width, height: 1000))
                 let fine = need.height <= label.frame.height + 1 && (label.maximumNumberOfLines != 1 || need.width <= label.frame.width)
+                    && (label.lineBreakMode != .byTruncatingTail || label.attributedStringValue.size().width <= label.frame.width - 4)
                 if !fine { print("CUT OFF: \(label.stringValue)") }
                 precondition(fine, "guide text is cut off")
             }
+            let row = guide.window.contentView!.subviews.filter { $0 is NSButton && !$0.isHidden }.map { $0 as! NSButton }
+            for (i, a) in row.enumerated() {
+                let fine = Draw.width(a.title, 13, .semibold) <= a.frame.width - 12 && row[(i+1)...].allSatisfy { !$0.frame.intersects(a.frame) }
+                if !fine { print("BUTTON: \(a.title) \(a.frame)") }
+                precondition(fine, "guide buttons fit side by side")
+            }
+            // 大按钮总在右下角；没做完的步骤不亮，回车也不归它。
+            let main = row.first { $0.frame.maxX == 830 } as! ThemedButton
+            let practising = guide.page == Welcome.practicePage
+            precondition(main.primary == (!practising || practice.paused) && (main.keyEquivalent == "\r") == (main.primary && practice.overlay == nil),
+                         "the main button lights up when the step is done")
+        }
+        /// 没做完：点大按钮留在原地，只说还差什么。
+        func stay(_ step: Practice.Step) {
+            guide.forward()
+            precondition(guide.page == Welcome.practicePage && practice.step == step && !practice.paused
+                         && !practice.note.isEmpty && !practice.note.hasPrefix("✓"), "\(step) can't be passed by habit")
+        }
+        /// 做成了：停在这一步等人看清，点大按钮才走。
+        func move(_ from: Practice.Step, _ to: Practice.Step) {
+            precondition(practice.step == from && practice.paused && practice.note.hasPrefix("✓"), "\(from) is done: \(practice.step) \(practice.note)")
+            guide.forward()
+            precondition(practice.step == to && !practice.paused && practice.note.isEmpty, "\(to) comes next")
         }
         let describe = practice.changed
         practice.changed = { describe?(); fits() }
@@ -455,59 +495,97 @@ func checkPractice() throws {
         precondition(practice.step == .summon && practice.idle && !practice.isHidden, "starts by asking for the shortcut")
         precondition(!guide.summon(), "a guide in the background leaves the shortcut alone")
         try render(guide, "1-summon")
+        stay(.summon)
+        try render(guide, "1-nudge")
         practice.summon()
-        precondition(practice.step == .frame && practice.overlay != nil, "the shortcut opens the capture view")
+        precondition(practice.overlay != nil, "the shortcut opens the capture view")
+        try render(guide, "1-summoned")
+        move(.summon, .frame)
+        stay(.frame)
 
         // 框小了不算；右键重来，再单击窗口。
         practice.overlay!.track(CGPoint(x: 400, y: 200))
         try render(guide, "2-frame")
         drag(CGPoint(x: 200, y: 130), CGPoint(x: 260, y: 160))
-        precondition(practice.step == .frame && !practice.note.isEmpty && !practice.note.hasPrefix("✓"), "a small area gets a hint")
+        precondition(practice.step == .frame && !practice.paused && !practice.note.isEmpty && !practice.note.hasPrefix("✓"), "a small area gets a hint")
         send(.rightMouseDown, CGPoint(x: 230, y: 145))
         precondition(practice.overlay?.selection == nil, "right-click starts over")
         send(.leftMouseDown, CGPoint(x: 400, y: 200)); send(.leftMouseUp, CGPoint(x: 400, y: 200))
-        precondition(practice.step == .text && practice.overlay?.selection == Illustration.window, "one click frames the window")
+        precondition(practice.paused && practice.overlay?.selection == Illustration.window, "one click frames the window")
+        try render(guide, "2-framed")
+        // 做成之后又撤掉，就不算做成。
+        send(.rightMouseDown, CGPoint(x: 400, y: 200))
+        precondition(practice.step == .frame && !practice.paused && practice.note.isEmpty, "undoing it takes the tick back")
+        send(.leftMouseDown, CGPoint(x: 400, y: 200)); send(.leftMouseUp, CGPoint(x: 400, y: 200))
+        move(.frame, .text)
+        stay(.text)
 
         wait("text is recognised") { practice.overlay?.live?.isEmpty == false }
         try render(guide, "3-text")
         let line = Illustration.sentence
         drag(CGPoint(x: line.minX + 4, y: line.midY), CGPoint(x: line.minX + 190, y: line.midY))
-        precondition(practice.step == .draw && practice.note.hasPrefix("✓"), "dragging over text counts: \(practice.note)")
+        precondition(practice.step == .text && practice.paused && practice.note.hasPrefix("✓"), "dragging over text counts: \(practice.note)")
+        try render(guide, "3-copied")
 
-        // 刚划过文字时 Esc 只作解释；再按才是放弃：回到呼出画面，再呼出来还在这一步。
+        // 刚划过文字时 Esc 只作解释；再按才是放弃。做完的不用重做，再呼出来就是下一步。
         key("\u{1b}", 53)
-        precondition(practice.step == .draw && practice.overlay?.pickedText == "", "leaving with copied text is explained")
+        precondition(practice.step == .text && practice.paused && practice.overlay?.pickedText == "", "leaving with copied text is explained")
         key("\u{1b}", 53)
-        precondition(practice.idle && practice.step == .draw && practice.overlay == nil, "Esc discards but keeps the step")
+        precondition(practice.idle && practice.paused && practice.overlay == nil, "Esc discards but keeps the step")
+        practice.summon()
+        precondition(practice.step == .draw && !practice.paused && practice.overlay?.selection == Illustration.window, "a finished step stays finished")
+        // 没做完的，再呼出来还在这一步。
+        key("\u{1b}", 53)
+        precondition(practice.idle && practice.step == .draw && !practice.paused, "Esc keeps an unfinished step")
+        stay(.draw)
         try render(guide, "4-discarded")
         practice.summon()
         precondition(practice.step == .draw && practice.overlay?.selection == Illustration.window, "and it resumes there")
         // 回车和其他出口都不会提前结束练习。
         key("\r", 36)
         for action in [ToolbarAction.ocr, .record, .pin, .save] { practice.overlay!.perform(action) }
-        precondition(practice.step == .draw && practice.overlay != nil && practice.result == nil, "other exits only explain themselves")
+        precondition(practice.step == .draw && !practice.paused && practice.overlay != nil && practice.result == nil, "other exits only explain themselves")
+        stay(.draw)
         try render(guide, "4-draw")
         key("1", 18)
         drag(CGPoint(x: 165, y: 112), CGPoint(x: 420, y: 152))
-        precondition(practice.step == .mask && practice.overlay!.canvas!.marks.count == 1, "drawing counts")
+        precondition(practice.paused && practice.overlay!.canvas!.marks.count == 1, "drawing counts")
+        try render(guide, "4-drawn")
+        // 回车也能往下走，画好的留着。
+        key("\r", 36)
+        precondition(practice.step == .mask && !practice.paused && practice.overlay!.canvas!.marks.count == 1, "Return goes on with the same picture")
+        stay(.mask)
 
         // 只盖住电话不算完。
         key("9", 25)
         let phone = Illustration.secrets[0].insetBy(dx: -4, dy: -4)
         drag(phone.origin, CGPoint(x: phone.maxX, y: phone.maxY))
-        precondition(practice.step == .mask && !practice.note.hasPrefix("✓") && !practice.note.isEmpty, "one of two is not enough")
+        precondition(practice.step == .mask && !practice.paused && !practice.note.hasPrefix("✓") && !practice.note.isEmpty, "one of two is not enough")
         key("z", 6, .command)
         precondition(practice.overlay!.canvas!.marks.count == 1, "undo works here too")
         key("m", 46)
         let hint = practice.note
         wait("masks are proposed") { practice.overlay?.canvas?.reviewing == true }
-        precondition(practice.step == .mask && practice.note != hint, "proposals have to be confirmed")
+        precondition(practice.step == .mask && !practice.paused && practice.note != hint, "proposals have to be confirmed")
+        stay(.mask)
         try render(guide, "5-mask")
         key("\r", 36)
-        precondition(practice.step == .finish && practice.overlay != nil, "Return confirms the masks, nothing else: \(practice.note)")
+        precondition(practice.step == .mask && practice.paused && practice.overlay != nil, "Return confirms the masks, nothing else: \(practice.note)")
+        try render(guide, "5-masked")
+        // 遮好了又撤掉，不能还说遮好了。
+        let covers = practice.overlay!.canvas!.marks.count
+        key("z", 6, .command)
+        precondition(practice.overlay!.canvas!.marks.count < covers && !practice.paused && !practice.note.hasPrefix("✓"), "undone masks don't count")
+        key("z", 6, [.command, .shift])
+        precondition(practice.overlay!.canvas!.marks.count == covers, "redo brings them back")
+        move(.mask, .finish)
+        stay(.finish)
         try render(guide, "6-finish")
         key("\r", 36)
-        precondition(practice.step == .paste && practice.overlay == nil && !practice.paused, "Return finishes")
+        precondition(practice.step == .finish && practice.paused && practice.overlay == nil && !practice.idle, "Return finishes and shows the image")
+        try render(guide, "6-finished")
+        move(.finish, .paste)
+        stay(.paste)
         let read = try TextReader.read(practice.result!)
         precondition(practice.result!.width == Int(Illustration.window.width)*2 && !read.contains("13800138000") && !read.contains("demo@"),
                      "the copied image has no secrets: \(read)")
@@ -516,12 +594,15 @@ func checkPractice() throws {
         precondition(practice.paused, "⌘V pastes")
         try render(guide, "7-pasted")
 
-        guide.forward()
-        precondition(practice.step == .scroll && practice.overlay?.selection == practice.page.frame, "the page is framed already")
+        move(.paste, .scroll)
+        precondition(practice.overlay?.selection == practice.page.frame, "the page is framed already")
+        stay(.scroll)
         try render(guide, "8-scroll")
         key("l", 37)
         guard let session = practice.session else { preconditionFailure("scrolling starts") }
         wait("first frame") { session.rows > 0 }
+        stay(.scroll)
+        precondition(practice.session === session, "a running capture goes on")
         // 没滚就点完成：重来一次。
         session.finish()
         precondition(practice.session == nil && !practice.paused && practice.overlay != nil, "nothing scrolled, try again")
@@ -551,7 +632,7 @@ func checkPractice() throws {
         guide.go(Welcome.practicePage)
         for step in Practice.Step.allCases {
             precondition(practice.step == step && !practice.paused, "skipping goes one step at a time")
-            guide.forward()
+            guide.bypass()
         }
         precondition(guide.page == Welcome.pageCount - 1, "skipping reaches the summary")
         guide.go(Welcome.practicePage)

@@ -1,12 +1,12 @@
 import AppKit
 
-/// 引导里的练习场：真实的框选界面和长图采集，对着一张示例桌面一步步做，做对了自动往下走。
+/// 引导里的练习场：真实的框选界面和长图采集，对着一张示例桌面一步步做。做成了「下一步」才亮，不会不知不觉跳过去。
 /// 不需要录屏权限；复制出来的东西只留在这里，不动用户的剪贴板和截图库。
 final class Practice: NSView {
     enum Step: Int, CaseIterable { case summon, frame, text, draw, mask, finish, paste, scroll }
 
     private(set) var step = Step.summon
-    /// 做完了，停一下让人看清结果，点「继续」再走。
+    /// 这一步做成了，等人点「下一步」。画面还能接着玩。
     private(set) var paused = false
     /// 刚做成了什么，或者哪里没对上。
     private(set) var note = ""
@@ -63,6 +63,7 @@ final class Practice: NSView {
     var detail: String {
         switch step {
         case .summon:
+            if paused { return L("画面会先停住，等你框住要截的部分。\n不想截了，按 Esc 就退出。", "The screen freezes while you frame what you want.\nPress Esc if you change your mind.") }
             return L("在任何应用里都是这一个快捷键，也可以点菜单栏图标里的「截图」。现在就试一下。", "The same shortcut works in every app; Capture in the menu bar icon does the same. Try it now.")
                 + (Hotkeys.failed("capture") ? L("\n这个组合可能被其他应用占用了：没反应就点图里的按钮，之后在「设置」里换一个。", "\nAnother app may be using this shortcut. If nothing happens, click the button above and change it later in Settings.") : "")
         case .frame:
@@ -103,9 +104,39 @@ final class Practice: NSView {
         refresh()
     }
 
-    /// 点「继续」或「跳过这步」。
+    /// 做完点「下一步」，或者没做就点了「跳过这步」。
     func advance() {
-        if let next = Step(rawValue: step.rawValue + 1) { go(next) } else { stop(); finished?() }
+        guard let next = Step(rawValue: step.rawValue + 1) else { stop(); finished?(); return }
+        // 刚做完的接着用同一张画面，框好的、画过的都留着。
+        guard paused, let overlay, next == .frame || framed(overlay), overlay.canvas?.reviewing != true else { go(next); return }
+        window?.makeFirstResponder(overlay)   // 正在打的字先收进画面
+        step = next
+        paused = false
+        note = ""
+        marked = overlay.canvas?.marks.count ?? 0
+        overlay.dropPicked()
+        watch()
+    }
+    /// 没做完就点了「下一步」：留在原地，说清还差什么。
+    func nudge() {
+        let missing: String
+        switch step {
+        case .summon: missing = Hotkeys.label(for: "capture").isEmpty ? L("先点图里的按钮，把截图呼出来", "Click the button above to start a capture")
+            : L("先按 \(Hotkeys.label(for: "capture"))，或点图里的按钮", "Press \(Hotkeys.label(for: "capture")) or click the button above")
+        case _ where idle: missing = L("先点图里的按钮，把截图重新呼出来", "Click the button above to bring the capture back")
+        case .frame: missing = L("先框住示例窗口，把里面的文字都框进来", "Frame the sample window with all its text inside")
+        case .text: missing = L("先在图上按住拖过一行字", "Drag across a line of text in the image")
+        case .draw: missing = L("先选一个工具，在图上画一笔", "Pick a tool and draw on the image")
+        case .mask: missing = overlay?.canvas?.reviewing == true ? L("先按回车，确认这些黑块", "Press Return to confirm the black boxes")
+            : L("先把电话和邮箱都遮住", "Hide both the phone number and the email")
+        case .finish: missing = L("先按回车，把图复制出来", "Press Return to copy the image")
+        case .paste: missing = L("先按 ⌘V 贴一下", "Press ⌘V to paste")
+        case .scroll: missing = session == nil ? L("先点工具条上的「长图」", "Click Scroll on the toolbar")
+            : L("先在框里往下滚一段，再点「完成」", "Scroll down inside the frame, then click Done")
+        }
+        note = missing + L("；不想练就点「跳过这步」。", ", or choose Skip Step.")
+        if overlay?.canvas?.field == nil { window?.makeFirstResponder(overlay ?? self) }   // 键盘还给截图界面
+        changed?()
     }
     func previous() -> Bool {
         guard let last = Step(rawValue: step.rawValue - 1) else { return false }
@@ -114,11 +145,16 @@ final class Practice: NSView {
     }
 
     /// 停在等人按快捷键的画面：刚开始，或者中途按了 Esc。
-    var idle: Bool { overlay == nil && step.rawValue <= Step.finish.rawValue }
+    var idle: Bool { overlay == nil && step.rawValue <= Step.finish.rawValue && !(step == .finish && paused) }
 
     /// 真的快捷键按下来了。
     func summon() {
-        if idle { go(step == .summon ? .frame : step, note: step == .summon ? L("✓ 呼出来了", "✓ That's it") : "") }
+        guard idle else { return }
+        if paused { advance(); return }   // 做完又按了 Esc，不用重做
+        guard step == .summon else { go(step); return }
+        open(framed: false)
+        pass(L("呼出来了", "That's it"))
+        refresh()
     }
 
     func stop() {
@@ -133,18 +169,18 @@ final class Practice: NSView {
         }
     }
 
-    /// 进入下一步，画面接着用。
     private func pass(_ text: String) {
-        guard let next = Step(rawValue: step.rawValue + 1) else { return }
-        step = next
+        paused = true
         note = "✓ " + text
-        marked = overlay?.canvas?.marks.count ?? 0
-        if next == .finish { overlay?.dropPicked() }
+    }
+    /// 做成之后又撤掉了，「下一步」跟着暗下去。
+    private func undone() {
+        if paused { paused = false; note = "" }
     }
 
     private func refresh() {
         button.isHidden = !idle
-        button.title = step == .summon ? L("按不出来？点这里开始", "Nothing happens? Start here") : L("重新呼出", "Start again")
+        button.title = step == .summon && !paused ? L("按不出来？点这里开始", "Nothing happens? Start here") : L("重新呼出", "Start again")
         let width = Draw.width(button.title, 13, .semibold) + 36
         button.frame = CGRect(x: bounds.midX - width/2, y: 274, width: width, height: 32)
         addSubview(spot, positioned: .above, relativeTo: nil)
@@ -187,24 +223,35 @@ final class Practice: NSView {
         // 重新框选过，标注从头数起。
         if overlay.canvas !== canvas { canvas = overlay.canvas; marked = 0 }
         marked = min(marked, marks.count)
+        // 手快的人不等点「下一步」就框好了，跟着他走。
+        if step == .summon && overlay.selection != nil { step = .frame }
         switch step {
         case .frame:
-            if let area = overlay.selection {
-                if area.insetBy(dx: -4, dy: -4).contains(Illustration.essential) { pass(L("框住了", "Framed")) }
-                else { note = L("框得小了点：拖动边上的圆点，把里面的文字都框进来，或点右键重选。", "A bit small: drag the round handles until all the text is inside, or right-click to start over.") }
+            if overlay.selection == nil { undone() }
+            else if framed(overlay) { pass(L("框住了", "Framed")) }
+            else {
+                undone()
+                note = L("框得小了点：拖动边上的圆点，把里面的文字都框进来，或点右键重选。", "A bit small: drag the round handles until all the text is inside, or right-click to start over.")
             }
         case .draw where marks.count > marked: pass(L("标好了", "Marked"))
         case .mask where overlay.canvas?.reviewing == true:
+            paused = false
             note = L("黑块是它找到的，点一下可以取消或恢复。没问题就按回车。", "The black boxes are what it found; click one to toggle it. Press Return when they look right.")
         case .mask where overlay.canvas?.reviewing == false:
-            if covered(overlay) { pass(L("遮好了，复制出去的图里也看不到", "Hidden, in the copied image too")) }
-            else if marks.count > marked {
+            if covered(overlay) { pass(L("遮好了，复制出去的图里也看不到", "Hidden, in the copied image too")); break }
+            undone()
+            if marks.count > marked {
                 note = L("电话和邮箱还没都盖住：再点一次「自动打码」，或用「实色遮挡」自己盖。", "The phone and email aren't both covered yet: click Auto mask again, or use Solid mask.")
             }
         default: break
         }
         spot.aim(target)
         changed?()
+    }
+
+    /// 选区有没有把示例窗口里的内容都框进来，后面几步都要用到。
+    private func framed(_ overlay: OverlayView) -> Bool {
+        overlay.selection?.insetBy(dx: -4, dy: -4).contains(Illustration.essential) == true
     }
 
     /// 电话和邮箱是不是都盖住了。
@@ -226,16 +273,20 @@ final class Practice: NSView {
         switch outcome {
         case .copy(let image) where step == .finish:
             result = image
-            go(.paste, note: L("✓ 复制好了", "✓ Copied"))
+            stop()
+            pass(L("复制好了，就是这张图", "Copied. This is the image"))
+            window?.makeFirstResponder(self)
+            refresh()
             return
+        case .copy where paused: advance(); return   // 回车、双击、✓ 都当「下一步」
         case .scroll where step == .scroll: startScrolling(); return
         case nil where overlay?.pickedText.isEmpty == false:
             overlay?.dropPicked()
             handled = L("真正截图时，这样会关掉界面，划出的文字留在剪贴板。这里先接着练。", "In a real capture this closes the screen and keeps the text on the clipboard. Let's go on here.")
         case nil:
             stop()
-            note = !color.isEmpty ? L("按 C 复制的是指针下的颜色：\(color)。再呼出来，接着练。", "C copies the color under the pointer: \(color). Start again to go on.")
-                : L("这样就放弃了这次截图。再呼出来，从这一步接着练。", "That discards the capture. Bring it back to go on from this step.")
+            note = !color.isEmpty ? L("按 C 复制的是指针下的颜色：\(color)。再呼出来就能接着练。", "C copies the color under the pointer: \(color). Start again to go on.")
+                : L("这样就放弃了这次截图。再呼出来就能接着练。", "That discards the capture. Bring it back to go on.")
             color = ""
             if step == .scroll { go(.scroll) } else { refresh() }
             return
@@ -321,7 +372,7 @@ final class Practice: NSView {
 
     /// 现在该点哪里。
     private var target: CGRect? {
-        guard let overlay else { return nil }
+        guard let overlay, !paused else { return nil }
         guard overlay.selection != nil else { return step == .scroll ? page.frame : Illustration.window }
         func buttons(_ actions: [ToolbarAction]) -> CGRect? {
             guard let bar = overlay.toolbar else { return nil }
@@ -341,7 +392,8 @@ final class Practice: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard overlay == nil else { return }
         if step == .paste { drawChat() }
-        else if step == .scroll { if paused { drawLong() } else { drawPage() } }
+        else if paused && (step == .finish || step == .scroll) { drawResult() }
+        else if step == .scroll { drawPage() }
         else { drawSummon() }
     }
 
@@ -425,12 +477,15 @@ final class Practice: NSView {
         }
     }
 
-    private func drawLong() {
+    /// 刚复制出来的图，或者刚接好的长图。
+    private func drawResult() {
         let ink = Theme.ink
         Draw.box(bounds, ink.tint)
         guard let result else { return }
-        let height = bounds.height - 40, width = CGFloat(result.width)/CGFloat(result.height)*height
-        let place = CGRect(x: bounds.midX - width/2, y: 20, width: width, height: height)
+        // 截图按原大放，放不下才缩；长图总要缩。
+        let fit = min((bounds.width - 40)/CGFloat(result.width), (bounds.height - 40)/CGFloat(result.height), 0.5)
+        let width = CGFloat(result.width)*fit, height = CGFloat(result.height)*fit
+        let place = CGRect(x: bounds.midX - width/2, y: bounds.midY - height/2, width: width, height: height)
         Draw.box(place.insetBy(dx: -6, dy: -6), ink.bg, 8)
         Draw.box(place.insetBy(dx: -6, dy: -6), ink.rule, 8, stroke: 1)
         put(result, place)

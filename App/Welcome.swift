@@ -210,9 +210,11 @@ final class Welcome: NSObject, NSWindowDelegate {
     private let body = NSTextField(wrappingLabelWithString: "")
     private let note = NSTextField(labelWithString: "")
     private let dots = NSTextField(labelWithString: "")
-    private let grant = ThemedButton("", target: nil, action: nil)
-    private let next = ThemedButton(L("下一步", "Next"), primary: true, target: nil, action: nil)
-    private let back = ThemedButton(L("上一步", "Back"), target: nil, action: nil)
+    /// 右下角的大按钮永远是眼前该做的那件事：多数人只点这里。要绕开它，得去点旁边的小字 `aside`。
+    private let next = ThemedButton("", primary: true, target: nil, action: nil)
+    private let back = ThemedButton("", target: nil, action: nil)
+    private let again = ThemedButton("", target: nil, action: nil)
+    private let aside = NSButton()
     private let skipper = NSButton()
     private var languageObserver: NSObjectProtocol?
     private let app: URL
@@ -247,26 +249,19 @@ final class Welcome: NSObject, NSWindowDelegate {
         note.font = .systemFont(ofSize: 13, weight: .medium)
         note.lineBreakMode = .byTruncatingTail
         note.frame = NSRect(x: 30, y: 54, width: 800, height: 18)
-        grant.target = self
-        grant.action = #selector(askPermission)
-        grant.frame = NSRect(x: 142, y: 12, width: 190, height: 32)
         dots.alignment = .center
         dots.textColor = Theme.ink.accent
         dots.frame = NSRect(x: 350, y: 20, width: 160, height: 18)
-        skipper.target = self
-        skipper.action = #selector(skip)
-        skipper.isBordered = false
-        skipper.contentTintColor = Theme.ink.quiet
         skipper.frame = NSRect(x: 22, y: 16, width: 90, height: 26)
-        back.target = self
-        back.action = #selector(previous)
-        back.frame = NSRect(x: 612, y: 12, width: 96, height: 32)
-        next.target = self
-        next.action = #selector(forward)
-        next.frame = NSRect(x: 714, y: 12, width: 116, height: 32)
+        for (button, action) in [(skipper, #selector(skip)), (aside, #selector(bypass)), (again, #selector(restart)),
+                                 (back, #selector(previous)), (next, #selector(forward))] {
+            button.target = self
+            button.action = action
+        }
+        for quiet in [skipper, aside] { quiet.isBordered = false; quiet.contentTintColor = Theme.ink.quiet }
         let languages = LanguageSwitch()
         languages.setFrameOrigin(NSPoint(x: 860 - 30 - LanguageSwitch.size.width, y: 122))
-        for v: NSView in [picture, practice, track, heading, body, note, grant, dots, skipper, back, next, languages] { root.addSubview(v) }
+        for v: NSView in [picture, practice, track, heading, body, note, dots, skipper, aside, again, back, next, languages] { root.addSubview(v) }
         languageObserver = NotificationCenter.default.addObserver(forName: Language.changed, object: nil, queue: nil) {
             [weak self] _ in
             guard let self else { return }
@@ -316,6 +311,11 @@ final class Welcome: NSObject, NSWindowDelegate {
         if practicing { practice.go(.summon) } else { practice.stop(); window.makeFirstResponder(nil); describe() }
     }
 
+    /// 这一页眼前该做的是授权。
+    private var asking: Bool {
+        !granted && !Self.temporary(app) && (page == Self.permissionPage || page == Self.pageCount - 1)
+    }
+
     /// 按当前页面和练习进度更新文字与按钮。
     private func describe() {
         window.title = L("欢迎使用 CaptureAnything", "Welcome to CaptureAnything")
@@ -333,15 +333,15 @@ final class Welcome: NSObject, NSWindowDelegate {
             content = (granted ? L("屏幕录制权限已开启", "Screen Recording is allowed") : L("允许录制屏幕", "Allow screen recording"),
                        temporary ? L("请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。", "First drag the app into Applications and open it from there, then allow access.")
                        : granted ? L("可以继续了。接下来动手练一遍，大约一分钟。", "You can continue. Next, a hands-on practice of about a minute.")
-                       : L("系统要求授权后才能截图。点下面的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。\n也可以先点「下一步」动手练习，练习不需要权限。", "macOS asks for this before any capture. Open System Settings below, drag the icon into the list and turn it on.\nOr click Next to practise first; practising needs no permission."))
+                       : L("系统要求授权后才能截图。点右下角的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。\n也可以点「稍后授权」，先动手练习，练习不需要权限。", "macOS asks for this before any capture. Open System Settings below, drag the icon into the list and turn it on.\nOr choose Not Now to practise first; practising needs no permission."))
         case Self.practicePage:
             content = ("\(practice.step.rawValue + 1) / \(Practice.Step.allCases.count)   " + practice.title, practice.detail)
         default:
             content = granted ? (L("可以开始了", "You're ready"),
-                       L("现在按 \(trigger) 截一张真的试试。\n快捷键、外观和框选颜色在菜单的「设置…」里改；忘了怎么用，菜单里的「使用引导…」可以再练一遍。", "Press \(trigger) and capture something real.\nShortcuts, theme and border color are under Settings in the menu. Getting Started is there too if you want to practise again."))
+                       L("现在按 \(trigger) 截一张真的试试。\n快捷键、外观和框选颜色在菜单的「设置…」里改；忘了怎么用，菜单里的「使用引导…」可以再看一遍。", "Press \(trigger) and capture something real.\nShortcuts, theme and border color are under Settings in the menu. Getting Started is there too if you want to see this again."))
                 : (L("就差一步：允许录制屏幕", "One thing left: allow screen recording"),
                    temporary ? L("请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。", "First drag the app into Applications and open it from there, then allow access.")
-                   : L("系统要求授权后才能真正截图。点下面的按钮打开系统设置，把图标拖进列表、打开开关。\n之后按 \(trigger) 就能用。", "macOS needs your permission before a real capture. The button opens System Settings: drag the icon into the list and turn it on.\nThen press \(trigger)."))
+                   : L("系统要求授权后才能真正截图。点右下角的按钮打开系统设置，把图标拖进列表、打开开关。\n之后按 \(trigger) 就能用。", "macOS needs your permission before a real capture. The button opens System Settings: drag the icon into the list and turn it on.\nThen press \(trigger)."))
         }
         heading.stringValue = content.0
         body.stringValue = content.1
@@ -350,27 +350,49 @@ final class Welcome: NSObject, NSWindowDelegate {
         note.stringValue = practice.note
         note.textColor = practice.note.hasPrefix("✓") ? Theme.ink.success : Theme.ink.accent
         track.done = practice.step.rawValue + (practice.paused ? 1 : 0)
-        // 最后一页授过权后，这个位置换成「再练一遍」。
-        let again = last && granted
-        grant.isHidden = practicing || page == 0 || (temporary && !again)
-        grant.title = again ? L("再练一遍", "Practise Again") : granted ? L("✓ 已授权", "✓ Allowed") : L("打开系统设置并授权", "Open System Settings")
-        grant.isEnabled = again || !granted
-        back.isHidden = page == 0
-        // 练习时回车要留给截图界面，只有停下来等「继续」才归按钮。
+        // 练习没做成之前「下一步」不亮，点了也不会跳过去。
         let waiting = practicing && !practice.paused
-        next.title = waiting ? L("跳过这步", "Skip Step") : practicing ? L("继续", "Continue") : last ? L("开始使用", "Get Started") : L("下一步", "Next")
-        // 练完了还没授权，最该点的是授权。
-        grant.primary = last && !granted && !temporary
-        next.primary = !waiting && !grant.primary
+        next.title = asking ? L("打开系统设置并授权", "Open System Settings") : last ? L("开始使用", "Get Started") : L("下一步", "Next")
+        next.primary = !waiting
+        // 截图界面开着时，回车归它。
+        next.keyEquivalent = waiting || (practicing && practice.overlay != nil) ? "" : "\r"
+        aside.title = practicing ? L("跳过这步", "Skip Step") : last ? L("以后再说", "Not Now") : L("稍后授权", "Not Now")
+        aside.isHidden = !waiting && !asking
+        again.title = L("再看一遍", "Start Over")
+        again.isHidden = !last || asking
+        back.isHidden = page == 0
         skipper.isHidden = last
-        next.keyEquivalent = waiting || grant.primary ? "" : "\r"
-        grant.keyEquivalent = grant.primary ? "\r" : ""
+        var right: CGFloat = 830
+        for (button, width) in [(next, asking ? 164 : 116), (back, 96), (again, 96)] as [(NSButton, CGFloat)] {
+            button.frame = NSRect(x: right - width, y: 12, width: width, height: 32)
+            right -= width + 6
+        }
+        aside.frame = again.frame.insetBy(dx: 0, dy: 3)
         dots.stringValue = (0..<Self.pageCount).map { $0 == page ? "●" : "○" }.joined(separator: " ")
     }
 
     @objc func forward() {
-        if page == Self.practicePage { practice.advance() }
-        else if page == Self.pageCount - 1 { window.close() } else { go(page + 1) }
+        if asking { authorize?() }
+        else if page != Self.practicePage { leave() }
+        else if practice.paused { practice.advance() }
+        else { practice.nudge(); shake() }
+    }
+    /// 不做眼前这件事，直接往下。
+    @objc func bypass() {
+        if page == Self.practicePage { practice.advance() } else { leave() }
+    }
+    private func leave() {
+        if page == Self.pageCount - 1 { window.close() } else { go(page + 1) }
+    }
+    @objc private func restart() { go(0) }
+    /// 提示晃一下，免得点了「下一步」以为没反应。
+    private func shake() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        note.wantsLayer = true
+        let motion = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        motion.values = [0, -6, 6, -3, 0]
+        motion.duration = 0.3
+        note.layer?.add(motion, forKey: "shake")
     }
     @objc private func previous() {
         if page == Self.practicePage && practice.previous() { return }
@@ -378,7 +400,4 @@ final class Welcome: NSObject, NSWindowDelegate {
         if page == Self.practicePage { practice.go(Practice.Step.allCases.last!) }   // 从总结退回来，接着最后一步
     }
     @objc func skip() { window.close() }
-    @objc private func askPermission() {
-        if granted { go(Self.practicePage) } else { authorize?() }
-    }
 }
