@@ -291,38 +291,38 @@ private func checkReviewLock() throws {
     requireTest(!text.contains("hunter2") && text.contains("ordinary"), "the secret is masked in the copy: \(text)")
 }
 
-// 系统中途停掉采集：文件能写完，但要说清楚没录完。自己从系统菜单里停的不算。
-private final class Silent: NSObject, SCStreamDelegate {
-    var heard: [Int] = []
-    func stream(_ stream: SCStream, didStopWithError error: Error) { heard.append((error as NSError).code) }
-}
+// 系统中途停掉采集：文件能写完，但要说清楚没录完。自己停的（点停止、从系统菜单里停）不算。
+// 停之前画面静止了几秒的，也要正常写完，时长和实际一致。
 private func checkInterruptedRecording() throws {
-    for (code, cut) in [(-3815, true), (SCStreamError.Code.userStopped.rawValue, false)] {
+    let chosen = SCStreamError.Code.userStopped.rawValue
+    for (code, cut, still) in [(-3815, true, 0), (chosen, false, 0), (nil, false, 0.3), (nil, false, 5)] as [(Int?, Bool, Double)] {
+        let what = "stop reason \(code.map(String.init) ?? "button"), still for \(still) s"
         let folder = try temporary("interrupted")
         defer { try? FileManager.default.removeItem(at: folder) }
         let recorder = Recorder(screen: NSScreen.main!, area: CGRect(x: 0, y: 0, width: 640, height: 400),
                                 url: folder.appendingPathComponent("a.mp4"), audio: false)
         let (writer, video, _) = try Recorder.writer(recorder.url, width: 640, height: 400, audio: false)
         requireTest(writer.startWriting(), "writer starts")
-        let system = Silent()   // 这个采集没真正开始过，系统自己的回调不能混进来
-        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: system)
+        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: recorder)
         (recorder.writer, recorder.video, recorder.stream) = (writer, video, stream)
-        let start = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(value: 2, timescale: 1))
+        func elapsed(_ since: CMTime) -> Double { CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), since)) }
+        let start = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(seconds: 2 + still, preferredTimescale: 1000))
         for i in 0..<20 {
             wait("writer ready") { video.isReadyForMoreMediaData }
             recorder.stream(stream, didOutputSampleBuffer: frame(CMTimeAdd(start, CMTime(value: CMTimeValue(i), timescale: 10))), of: .screen)
         }
         var result: Result<URL, Error>?
         recorder.done = { result = $0 }
-        recorder.stream(stream, didStopWithError: NSError(domain: SCStreamErrorDomain, code: code))
+        let least = elapsed(start)
+        if let code { recorder.stream(stream, didStopWithError: NSError(domain: SCStreamErrorDomain, code: code)) } else { recorder.finish() }
         wait("recording ends") { result != nil }
-        guard case .success? = result else { requireTest(false, "the first part is kept"); return }
-        requireTest(Recorder.playable(recorder.url), "the first part plays")
-        requireTest(recorder.interrupted == cut, "stop reason \(code) is reported as cut short: \(cut)" +
-                    " · writer \(writer.status.rawValue) \(writer.error.map { "\($0 as NSError)" } ?? "") · system \(system.heard)")
-        if !system.heard.isEmpty || writer.status != .completed {
-            print("NOTE: stop reason \(code), writer \(writer.status.rawValue) \(writer.error.map { "\($0 as NSError)" } ?? ""), system \(system.heard)")
-        }
+        let most = elapsed(start)
+        requireTest(writer.status == .completed, "\(what): the file is finished · \(writer.error.map { "\($0 as NSError)" } ?? "")")
+        guard case .success? = result else { requireTest(false, "\(what): the recording is kept"); return }
+        requireTest(Recorder.playable(recorder.url), "\(what): the recording plays")
+        requireTest(recorder.interrupted == cut, "\(what): reported as cut short: \(cut)")
+        let seconds = CMTimeGetSeconds(AVURLAsset(url: recorder.url).duration)
+        requireTest(seconds > least - 0.1 && seconds < most + 0.1, "\(what): lasts \(seconds) s, really \(least)…\(most) s")
     }
 }
 private func frame(_ time: CMTime) -> CMSampleBuffer {

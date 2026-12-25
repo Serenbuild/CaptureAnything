@@ -89,7 +89,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width,
-            AVVideoHeightKey: height
+            AVVideoHeightKey: height,
+            // 分段写入时，末尾一段只有补的那一帧；允许帧重排会让系统写这一段时报错（-16341）。
+            AVVideoCompressionPropertiesKey: [AVVideoAllowFrameReorderingKey: false]
         ])
         video.expectsMediaDataInRealTime = true
         writer.add(video)
@@ -200,14 +202,16 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             DispatchQueue.main.async { self.end(.failure(writer.error ?? CaptureError.recording)) }
             return
         }
-        // 画面静止时系统不再发帧，补一帧到当前时刻，时长才和实际一致。
+        // 画面静止时系统不再发帧，补一帧到当前时刻，并写明就到这里结束：
+        // 不写明的话，补的这一帧会照着前面静止的时长再撑一遍，视频比实际长。
         if let last {
-            let now = CMClockGetTime(CMClockGetHostTimeClock())
+            let now = CMClockGetTime(CMClockGetHostTimeClock()), latest = CMSampleBufferGetPresentationTimeStamp(last)
             var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: now, decodeTimeStamp: .invalid)
             var copy: CMSampleBuffer?
             CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: last, sampleTimingEntryCount: 1,
                                                   sampleTimingArray: &timing, sampleBufferOut: &copy)
-            if let copy, video.isReadyForMoreMediaData { video.append(copy) }
+            if let copy, now > latest, video.isReadyForMoreMediaData { video.append(copy) }
+            writer.endSession(atSourceTime: CMTimeMaximum(now, latest))
         }
         last = nil
         video.markAsFinished()
