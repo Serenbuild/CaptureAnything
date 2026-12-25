@@ -19,7 +19,7 @@ final class Practice: NSView {
     var finished: (() -> Void)?
 
     private let spot = Spot()
-    private let button = ThemedButton("", target: nil, action: nil)
+    private let button = ThemedButton("", ink: .guide, target: nil, action: nil)
     /// 进入这一步时已有的标注数，多出来的才算这一步画的。
     private var marked = 0
     private weak var canvas: Canvas?
@@ -411,7 +411,7 @@ final class Practice: NSView {
     }
 
     private func drawSummon() {
-        let ink = Theme.ink
+        let ink = Ink.guide
         put(Illustration.desktop(), bounds)
         Draw.box(bounds, NSColor(white: 0, alpha: 0.42))
         let card = CGRect(x: bounds.midX - 190, y: 130, width: 380, height: 196)
@@ -438,7 +438,7 @@ final class Practice: NSView {
     }
 
     private func drawChat() {
-        let ink = Theme.ink
+        let ink = Ink.guide
         Draw.box(bounds, ink.tint)
         let card = CGRect(x: 170, y: 24, width: 460, height: 415)
         Draw.box(card, ink.bg, 14)
@@ -479,7 +479,7 @@ final class Practice: NSView {
 
     /// 刚复制出来的图，或者刚接好的长图。
     private func drawResult() {
-        let ink = Theme.ink
+        let ink = Ink.guide
         Draw.box(bounds, ink.tint)
         guard let result else { return }
         // 截图按原大放，放不下才缩；长图总要缩。

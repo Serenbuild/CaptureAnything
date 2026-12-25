@@ -357,6 +357,26 @@ func checkOnboarding() throws {
         guide.go(page)
         try render(guide.window, "welcome-\(page).png")
     }
+    // 引导固定素白配玫红：换哪款主题，每一页都一模一样。
+    let themes = Theme.store, plain = "capture-test-\(UUID().uuidString)"
+    Theme.store = UserDefaults(suiteName: plain)!
+    defer { Theme.store.removePersistentDomain(forName: plain); Theme.store = themes }
+    for page in 0...Welcome.practicePage {
+        var looks = Set<Data>()
+        for skin in Skin.allCases {
+            Theme.skin = skin
+            let dressed = Welcome(app: app, startAt: page), view = dressed.window.contentView!
+            if page == Welcome.practicePage { dressed.go(page) }
+            precondition(dressed.page == page && dressed.window.backgroundColor.hex == 0xffffff && dressed.window.appearance?.name == .aqua, "always white")
+            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: rep)
+            looks.insert(rep.tiffRepresentation!)
+            dressed.practice.stop()
+        }
+        precondition(looks.count == 1, "page \(page) ignores the theme")
+    }
+    Theme.skin = .rose
+    print("PASS: the guide looks the same in every theme")
     // 还没授权时，右下角的大按钮就是授权，点它不会翻页或关窗；绕开要点旁边的小字。
     if !guide.granted {
         var asked = 0, left = false

@@ -33,11 +33,14 @@ func L(_ chinese: String, _ english: String) -> String { Language.chinese ? chin
 final class LanguageSwitch: NSView {
     static let size = CGSize(width: 94, height: 28)
     private var observers = [NSObjectProtocol]()
+    /// 固定配色；nil 表示跟随主题。
+    private let fixed: Ink?
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    init() {
+    init(ink: Ink? = nil) {
+        fixed = ink
         super.init(frame: CGRect(origin: .zero, size: Self.size))
         for name in [Language.changed, Theme.changed] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
@@ -52,7 +55,7 @@ final class LanguageSwitch: NSView {
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
     override func draw(_ dirtyRect: NSRect) {
-        let ink = Theme.ink
+        let ink = fixed ?? Theme.ink
         Draw.box(bounds, ink.side, 14)
         Draw.box(bounds.insetBy(dx: 0.5, dy: 0.5), ink.rule, 14, stroke: 1)
         for (i, chinese) in [true, false].enumerated() {

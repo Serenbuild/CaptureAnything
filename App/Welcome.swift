@@ -86,7 +86,7 @@ enum Illustration {
             }
             // 右端对齐到图标前面，两种语言长短不同。
             let hint = L("菜单栏里的取景框图标  →", "The viewfinder in the menu bar  →")
-            text(hint, CGPoint(x: 546 - Draw.width(hint, 14, .semibold), y: 8), 14, Theme.ink.accent, bold: true)
+            text(hint, CGPoint(x: 546 - Draw.width(hint, 14, .semibold), y: 8), 14, Ink.guide.accent, bold: true)
             return true
         }
     }
@@ -101,7 +101,7 @@ enum Illustration {
             for (i, name) in [L("浏览器", "Browser"), L("会议软件", "Meetings"), "CaptureAnything"].enumerated() {
                 let row = CGRect(x: settings.minX + 24, y: settings.minY + 60 + CGFloat(i)*54, width: 492, height: 46)
                 let mine = i == 2
-                fill(row, mine ? Theme.ink.tint : NSColor(white: 0.96, alpha: 1), radius: 8)
+                fill(row, mine ? Ink.guide.tint : NSColor(white: 0.96, alpha: 1), radius: 8)
                 if mine { icon.draw(in: CGRect(x: row.minX + 10, y: row.minY + 7, width: 32, height: 32),
                                     from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil) }
                 else { fill(CGRect(x: row.minX + 12, y: row.minY + 9, width: 28, height: 28), .lightGray, radius: 6) }
@@ -115,10 +115,10 @@ enum Illustration {
             icon.draw(in: CGRect(x: card.minX + 12, y: card.minY + 10, width: 44, height: 44),
                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             text("CaptureAnything", CGPoint(x: card.minX + 66, y: card.minY + 22), 14, bold: true)
-            let arrow = Mark(tool: .arrow, color: Theme.ink.accent, line: 6,
+            let arrow = Mark(tool: .arrow, color: Ink.guide.accent, line: 6,
                              points: [CGPoint(x: 380, y: 338), CGPoint(x: 380, y: 240)])
             arrow.draw()
-            text(L("拖上去", "Drag up"), CGPoint(x: 396, y: 296), 15, .black, bold: true)
+            text(L("拖上去", "Drag up"), CGPoint(x: 396, y: 296), 15, Ink.guide.accent, bold: true)
             return true
         }
     }
@@ -128,7 +128,7 @@ extension Illustration {
     /// 最后一页的小抄。
     static func summary() -> NSImage {
         NSImage(size: size, flipped: true) { bounds in
-            let ink = Theme.ink
+            let ink = Ink.guide
             Draw.box(bounds, ink.tint, 12)
             func key(_ id: String, _ other: String) -> String {
                 let label = Hotkeys.label(for: id)
@@ -175,8 +175,17 @@ private final class Track: NSView {
         let count = CGFloat(Practice.Step.allCases.count), width = (bounds.width - (count - 1)*6)/count
         for i in 0..<Int(count) {
             Draw.box(CGRect(x: CGFloat(i)*(width + 6), y: 0, width: width, height: bounds.height),
-                     i < done ? Theme.ink.accent : i == done ? Theme.ink.accent.withAlphaComponent(0.4) : Theme.ink.rule, bounds.height/2)
+                     i < done ? Ink.guide.accent : i == done ? Ink.guide.accent.withAlphaComponent(0.4) : Ink.guide.rule, bounds.height/2)
         }
+    }
+}
+
+/// 上面的画面和下面的说明、按钮之间：一条细线，线下带一点影子。
+private final class Divider: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSGradient(starting: NSColor(white: 0, alpha: 0), ending: NSColor(white: 0, alpha: 0.06))?
+            .draw(in: NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - 1), angle: 90)
+        Draw.box(NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1), Ink.guide.rule)
     }
 }
 
@@ -211,14 +220,15 @@ final class Welcome: NSObject, NSWindowDelegate {
     private var filmNote = ""
     private let picture = NSImageView()
     private let track = Track()
+    private let divider = Divider()
     private let heading = NSTextField(labelWithString: "")
     private let body = NSTextField(wrappingLabelWithString: "")
     private let note = NSTextField(labelWithString: "")
     private let dots = NSTextField(labelWithString: "")
     /// 右下角的大按钮永远是眼前该做的那件事：多数人只点这里。要绕开它，得去点旁边的小字 `aside`。
-    private let next = ThemedButton("", primary: true, target: nil, action: nil)
-    private let back = ThemedButton("", target: nil, action: nil)
-    private let again = ThemedButton("", target: nil, action: nil)
+    private let next = ThemedButton("", primary: true, ink: .guide, target: nil, action: nil)
+    private let back = ThemedButton("", ink: .guide, target: nil, action: nil)
+    private let again = ThemedButton("", ink: .guide, target: nil, action: nil)
     private let aside = NSButton()
     private let skipper = NSButton()
     private var languageObserver: NSObjectProtocol?
@@ -229,7 +239,7 @@ final class Welcome: NSObject, NSWindowDelegate {
 
     init(app: URL = Bundle.main.bundleURL, startAt: Int? = nil) {
         self.app = app
-        let guide = GuideWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 653),
+        let guide = GuideWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 665),
                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
         guide.practice = practice
         window = guide
@@ -237,27 +247,29 @@ final class Welcome: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
-        Theme.style(window)
+        window.appearance = NSAppearance(named: .aqua)   // 引导固定素白配玫红，不跟主题
+        window.backgroundColor = Ink.guide.bg
         let root = window.contentView!
-        picture.frame = NSRect(origin: NSPoint(x: 30, y: 174), size: Illustration.size)
+        picture.frame = NSRect(origin: NSPoint(x: 30, y: 186), size: Illustration.size)
         practice.frame = picture.frame
         practice.changed = { [weak self] in self?.describe() }
         practice.finished = { [weak self] in self?.go(Self.lastPage) }
         film?.setFrameOrigin(NSPoint(x: 30, y: picture.frame.maxY - 450))
         film?.changed = { [weak self] in if self?.page == Self.filmPage { self?.describe() } }
-        track.frame = NSRect(x: 30, y: 160, width: 800, height: 4)
+        track.frame = NSRect(x: 30, y: 172, width: 800, height: 4)
+        divider.frame = NSRect(x: 0, y: 166, width: 860, height: 9)
         picture.imageScaling = .scaleProportionallyUpOrDown
         heading.font = .systemFont(ofSize: 19, weight: .semibold)
         heading.frame = NSRect(x: 30, y: 124, width: 690, height: 26)
         body.font = .systemFont(ofSize: 13)
-        body.textColor = Theme.ink.quiet
-        heading.textColor = Theme.ink.text
+        body.textColor = Ink.guide.quiet
+        heading.textColor = Ink.guide.accent
         body.frame = NSRect(x: 30, y: 78, width: 800, height: 40)
         note.font = .systemFont(ofSize: 13, weight: .medium)
         note.lineBreakMode = .byTruncatingTail
         note.frame = NSRect(x: 30, y: 54, width: 800, height: 18)
         dots.alignment = .center
-        dots.textColor = Theme.ink.accent
+        dots.textColor = Ink.guide.accent
         dots.frame = NSRect(x: 350, y: 20, width: 160, height: 18)
         skipper.frame = NSRect(x: 28, y: 16, width: 110, height: 26)
         skipper.alignment = .left
@@ -266,10 +278,10 @@ final class Welcome: NSObject, NSWindowDelegate {
             button.target = self
             button.action = action
         }
-        for quiet in [skipper, aside] { quiet.isBordered = false; quiet.contentTintColor = Theme.ink.quiet }
-        let languages = LanguageSwitch()
+        for quiet in [skipper, aside] { quiet.isBordered = false; quiet.contentTintColor = Ink.guide.quiet }
+        let languages = LanguageSwitch(ink: .guide)
         languages.setFrameOrigin(NSPoint(x: 860 - 30 - LanguageSwitch.size.width, y: 122))
-        for v: NSView in [picture, practice, film, track, heading, body, note, dots, skipper, aside, again, back, next, languages].compactMap({ $0 }) { root.addSubview(v) }
+        for v: NSView in [divider, picture, practice, film, track, heading, body, note, dots, skipper, aside, again, back, next, languages].compactMap({ $0 }) { root.addSubview(v) }
         languageObserver = NotificationCenter.default.addObserver(forName: Language.changed, object: nil, queue: nil) {
             [weak self] _ in
             guard let self else { return }
@@ -326,6 +338,7 @@ final class Welcome: NSObject, NSWindowDelegate {
         let practicing = page == Self.practicePage
         practice.isHidden = !practicing
         track.isHidden = !practicing
+        divider.isHidden = practicing   // 练习时进度条就在这个位置
         picture.isHidden = practicing || showing
         picture.image = showing ? nil : page == Self.filmPage ? Illustration.menu() : page == Self.permissionPage ? Illustration.permission(app: app)
             : practicing ? nil : Illustration.summary()
@@ -370,7 +383,7 @@ final class Welcome: NSObject, NSWindowDelegate {
         let practicing = page == Self.practicePage
         let watching = page == Self.filmPage && film?.watched == false
         note.stringValue = practicing ? practice.note : watching ? filmNote : ""
-        note.textColor = note.stringValue.hasPrefix("✓") ? Theme.ink.success : Theme.ink.accent
+        note.textColor = note.stringValue.hasPrefix("✓") ? Ink.guide.success : Ink.guide.accent
         track.done = practice.step.rawValue + (practice.paused ? 1 : 0)
         // 练习没做成、短片没看完，「下一步」不亮，点了也不会跳过去。
         let waiting = watching || (practicing && !practice.paused)

@@ -5,6 +5,13 @@ struct Ink {
     let bg, side, text, quiet, rule, accent, tint, coral, hover, success, onAccent, soft: NSColor
 }
 
+extension Ink {
+    /// 使用引导专用：素白底配玫红，和短片一家，不随主题变；跟着主题换色会和短片撞。文字用深玫红，不用黑。
+    static let guide = Ink(bg: .white, side: .white, text: rgb(0xab1b43), quiet: rgb(0x916d7d),
+                           rule: rgb(0xe8d4dd), accent: rgb(0xd1244f), tint: rgb(0xfff0f5), coral: rgb(0xc23e5a),
+                           hover: rgb(0xfff1f6), success: rgb(0x1a8f69), onAccent: .white, soft: rgb(0xf9dce7))
+}
+
 func rgb(_ c: Int) -> NSColor {
     NSColor(srgbRed: CGFloat((c >> 16) & 255) / 255, green: CGFloat((c >> 8) & 255) / 255,
             blue: CGFloat(c & 255) / 255, alpha: 1)
@@ -164,9 +171,12 @@ enum Draw {
 /// 与皮肤一致的按钮：主按钮实心强调色，次按钮描边。
 final class ThemedButton: NSButton {
     var primary = false { didSet { needsDisplay = true } }
+    /// 固定配色；nil 表示跟随主题。
+    private var fixed: Ink?
 
-    convenience init(_ title: String, primary: Bool = false, target: AnyObject?, action: Selector?) {
+    convenience init(_ title: String, primary: Bool = false, ink: Ink? = nil, target: AnyObject?, action: Selector?) {
         self.init(frame: .zero)
+        fixed = ink
         self.title = title
         self.primary = primary
         self.target = target
@@ -174,7 +184,7 @@ final class ThemedButton: NSButton {
         isBordered = false
     }
     override func draw(_ dirtyRect: NSRect) {
-        let ink = Theme.ink
+        let ink = fixed ?? Theme.ink
         let rect = bounds.insetBy(dx: 1, dy: 1)
         let alpha: CGFloat = isEnabled ? (isHighlighted ? 0.8 : 1) : 0.45
         if primary { Draw.box(rect, ink.accent.withAlphaComponent(alpha), 9) }

@@ -15,7 +15,7 @@ node core/render/readcheck.mjs "$HERE" --q "ui=$UI" > "$OUT/readcheck.log" || { 
 node core/render/video.mjs "$HERE" --fps 60 --workers 5 --q "ui=$UI" --out "$OUT/raw-$UI.mp4"
 sh core/render/mux.sh "$OUT/raw-$UI.mp4" "$OUT/mix.wav" "$OUT/loud-$UI.mp4" 60 0          # 只取它母带处理过的声音（-14 LUFS）
 # 传递曲线标成 sRGB：标成 BT.709 时 macOS 播放会再换算一次，玫红会偏。
-# 应用里那份用 10 位：8 位的取整误差有两三级，字幕底色会和窗口背景差一点，看着像一圈灰边。
+# 应用里那份用 10 位：8 位的取整误差有两三级，浅粉的字幕底会偏灰。
 COLOR="in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709:flags=lanczos+accurate_rnd+full_chroma_int,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1"
 ffmpeg -hide_banner -loglevel error -y -i "$OUT/raw-$UI.mp4" -i "$OUT/loud-$UI.mp4" -map 0:v -map 1:a -vf "scale=1920:1080:$COLOR,format=yuv420p" \
   -c:v libx264 -preset medium -crf 18 -c:a copy -movflags +faststart "$OUT/CaptureAnything-$UI.mp4"
