@@ -102,7 +102,7 @@ Records the selected area to H.264 MP4 at 30 frames per second. The file is on t
 
 ## Resource use
 
-The resident process holds only the menu bar icon and the shortcut listener, about 12 MB when idle (`phys_footprint`, measured on macOS 26). Capturing, recognising text and recording start a separate worker process that uses tens to hundreds of MB, then exits and returns the memory after 8 idle seconds. The worker stays while pins, a recording or a window are open. Each installer is about 6 MB, most of it the getting started video.
+The resident process holds only the menu bar icon and the shortcut listener, about 12 MB when idle (`phys_footprint`, measured on macOS 26). Capturing, recognising text and recording start a separate worker process that uses tens to hundreds of MB, then exits and returns the memory after 8 idle seconds. The worker stays while pins, a recording or a window are open. Each installer is about 5 MB, most of it the getting started video.
 
 About half of the idle memory is the AppKit cost of the menu bar icon. Without the icon it is about 6 MB, but with one it cannot go below 10 MB (a minimal prototype measured about 11.7 MB).
 

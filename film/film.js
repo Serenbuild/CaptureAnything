@@ -10,17 +10,18 @@ const g = canvas.getContext('2d', { alpha: false });
 g.textBaseline = 'alphabetic'; g.fontKerning = 'normal'; g.textRendering = 'geometricPrecision';
 
 // 应用默认皮肤「玫瑰轻语」的颜色。信号色只给截图框和按下的键。
-const C = { page: '#fff7fa', paper: '#ffffff', tint: '#fff0f5', soft: '#f9dce7', rule: '#e8d4dd', ink: '#39252e', quiet: '#916d7d',
+// band 是字幕区：要和应用窗口的背景 #fff7fa 分得开，不然字幕像直接写在窗口上。
+const C = { band: '#f4cbd9', page: '#fff7fa', paper: '#ffffff', tint: '#fff0f5', soft: '#f9dce7', rule: '#e8d4dd', ink: '#39252e', quiet: '#916d7d',
             grey: '#d9c3cd', accent: '#d1244f', red: '#ff3b30', blue: 'rgba(0,122,255,.32)', bar: '#1b1b1b' };
 // 应用的四款皮肤，颜色照抄 App/Theme.swift；换肤那一段整张画面都用它们。
 const LOOKS = [
-  { key: 'rose', en: ['Rose', 'Whisper'], zh: '玫瑰轻语', page: C.page, tint: C.tint, soft: C.soft, rule: C.rule, ink: C.ink, quiet: C.quiet, grey: C.grey, accent: C.accent },
-  { key: 'parasol', en: ['Fields', 'of Light'], zh: '晴光漫野', page: '#f2f8f9', tint: '#e5f3fa', soft: '#cde7f5', rule: '#d6dee4', ink: '#263039', quiet: '#4c5b66', grey: '#b9cdd8', accent: '#35728e' },
-  { key: 'monochrome', en: ['Moonlit', 'Ink'], zh: '月下墨影', page: '#09090b', tint: '#27272a', soft: '#3f3f46', rule: '#3f3f46', ink: '#fafafa', quiet: '#b0b0ba', grey: '#71717a', accent: '#fafafa' },
-  { key: 'pine', en: ['Pine', 'Spring'], zh: '松林清泉', page: '#ffffff', tint: '#e5f5ee', soft: '#c5e8dc', rule: '#e1ebe6', ink: '#20332d', quiet: '#63756e', grey: '#b2cfc4', accent: '#16745c' },
+  { key: 'rose', en: ['Rose', 'Whisper'], zh: '玫瑰轻语', band: C.band, page: C.page, tint: C.tint, soft: C.soft, rule: C.rule, ink: C.ink, quiet: C.quiet, grey: C.grey, accent: C.accent },
+  { key: 'parasol', en: ['Fields', 'of Light'], zh: '晴光漫野', band: '#b3d8ec', page: '#f2f8f9', tint: '#e5f3fa', soft: '#cde7f5', rule: '#d6dee4', ink: '#263039', quiet: '#4c5b66', grey: '#b9cdd8', accent: '#35728e' },
+  { key: 'monochrome', en: ['Moonlit', 'Ink'], zh: '月下墨影', band: '#18181b', page: '#09090b', tint: '#27272a', soft: '#3f3f46', rule: '#3f3f46', ink: '#fafafa', quiet: '#b0b0ba', grey: '#71717a', accent: '#fafafa' },
+  { key: 'pine', en: ['Pine', 'Spring'], zh: '松林清泉', band: '#a9dac7', page: '#ffffff', tint: '#e5f5ee', soft: '#c5e8dc', rule: '#e1ebe6', ink: '#20332d', quiet: '#63756e', grey: '#b2cfc4', accent: '#16745c' },
 ];
 const PRESETS = ['#00c7be', '#ff3b30', '#ff9500', '#34c759', '#007aff', '#af52de'];
-const wear = k => { const { page, tint, soft, rule, ink, quiet, grey, accent } = LOOKS[k % 4]; Object.assign(C, { page, tint, soft, rule, ink, quiet, grey, accent }); };
+const wear = k => { const { band, page, tint, soft, rule, ink, quiet, grey, accent } = LOOKS[k % 4]; Object.assign(C, { band, page, tint, soft, rule, ink, quiet, grey, accent }); };
 
 // —— 运动：只有两种，精确缓动和匀速 ——
 const bez = (() => {                                   // cubic-bezier(.7,0,.2,1)
@@ -245,8 +246,9 @@ function cursor(t, p, z) {
 
 // —— 镜头：[落定时刻, 用时, x, y, 缩放, 旋转] ——
 const NX = 640, STRIP = { x: VIEW.x + VIEW.w / 2, y: VIEW.y + VIEW.h - PAGE / 2 };
-const CAM = [[0, 1, 775, 500, 1.08, 0], [2.75, .25, 775, 478, .88, 0], [6.5, .5, NX, 366, 1.62, 0], [10.75, .5, LEFT + 150, LINE(0) + 8, 3.3, 0], [12.5, 1.5, LEFT + 230, LINE(0) + 8, 3.3, 0, 1], [13.75, .5, NX, 366, 1.62, 0],
-  [16, .4, 610, 398, 1.98, 0], [22, .25, 590, 402, 4.3, 0], [27, .12, 600, 392, 2.9, 0], [27.5, .12, NX, 366, 1.62, 0], [31, .5, 1360, 745, 2.04, 0], [36, .4, 1300, 306, 1.56, 0], [44, 1.5, STRIP.x, STRIP.y, 1764 / PAGE, -Math.PI / 2],
+// 少推拉：第 2–4 步同一个景别，只有看隐私那一下推近。主角窗口要整个留在画面里，白色窗口被画面边缘切开，短片的轮廓就断了。
+const CAM = [[0, 1, 775, 478, .88, 0], [6.5, .5, NX, 366, 1.62, 0],
+  [22, .25, 590, 402, 4.3, 0], [27, .12, 600, 392, 2.9, 0], [27.5, .12, NX, 366, 1.62, 0], [31, .5, 1360, 745, 1.56, 0], [36, .4, 1360, 306, 1.56, 0], [44, 1.5, STRIP.x, STRIP.y, 1764 / PAGE, -Math.PI / 2],
   [55.9, .01, 775, 478, .88, 0]];
 function camera(t) {
   let v = CAM[0].slice(2, 6);
@@ -256,8 +258,11 @@ function camera(t) {
   }
   return v;
 }
-/// 下方字幕区：开场、特写、满屏红时收起。
-const band = t => snap(t, 2.75, .25) * (1 - go(t, 22, .2)) + snap(t, 27.5, .12) * (1 - (t >= 52 ? 1 : 0)) + (t >= 56 ? 1 : 0);
+/// 下方字幕区一直在，画面区域从头到尾一样大；只有满屏红那一幕例外。
+const strip = (t, dark = 0) => {
+  const y = H - BAND; fill(0, y, W, BAND, C.band); if (dark > 0) fill(0, y, W, BAND, `rgba(20,10,14,${.9 * dark})`);
+  fill(0, y - 1, W, 5, dark > .5 ? '#5a444d' : C.rule); fill(0, y - 1, W * t / DUR, 5, C.accent);
+};
 
 // —— 键帽 ——
 function caps(keys, x, y, s, press, on = 1, align = 'right') {
@@ -275,8 +280,9 @@ function caps(keys, x, y, s, press, on = 1, align = 'right') {
 }
 
 // —— 字幕 ——
+let night = false;                                        // 字幕区正压暗着，字用白的
 function caption(c, t) {
-  const light = c.big || c.dark && t < 27.5, color = light ? '#fff' : C.ink, x = c.n ? 196 : 96, y = H - BAND + 98, out = 1 - go(t, c.t1 - .18, .18);
+  const light = c.big || night, color = light ? '#fff' : C.ink, x = c.n ? 196 : 96, y = H - BAND + 98, out = 1 - go(t, c.t1 - .18, .18);
   if (c.n) clip(96, y - 62, 80, 82, () => text(String(c.n), 94, y + 70 * (1 - (CAPS.find(o => o.n === c.n) === c ? go(t, c.t0, .25) : 1)) - 80 * (CAPS.findLast(o => o.n === c.n) === c ? 1 - out : 0), 64, light ? '#fff' : C.accent, 700, 'left', false));
   if (c.big) {
     const rows = [['Every capture', 0], ['stays on this Mac.', .125]];
@@ -291,7 +297,7 @@ function caption(c, t) {
   clip(x - 6, y + 22, W - x, 62, () => text(c.zh, x + 1, y + 70 + 64 * (1 - go(t, c.t0 + .15, .25)) - 64 * (1 - out), 40, color, 500, 'left', true));
 }
 // 主题名是一眼认个大概的标签，设置页的卡片上也有，不按正文计时。
-const names = t => t < THEME || t >= SKINS[4] ? [] : [LOOKS[skinAt(t)]].map(o => ({ id: 'skin-' + o.key, text: `${o.en.join(' ')} ${o.zh}`, x0: 80, y0: 150, x1: 730, y1: 540, pass: true }));
+const names = t => t < 2.5 ? [{ id: 'title', text: 'CaptureAnything', x0: 90, y0: 890, x1: 990, y1: 1030, pass: true }] : t < THEME || t >= SKINS[4] ? [] : [LOOKS[skinAt(t)]].map(o => ({ id: 'skin-' + o.key, text: `${o.en.join(' ')} ${o.zh}`, x0: 80, y0: 150, x1: 730, y1: 540, pass: true }));
 window.TEXTS = t => names(t).concat(CAPS.filter(c => t >= c.t0 && t < c.t1).flatMap(c => [
   { id: 'en' + c.t0, text: c.en, x0: 96, y0: 840, x1: 190 + width(c.en, 60, 700, false), y1: 960 }, { id: 'zh' + c.t0, text: c.zh, x0: 196, y0: 960, x1: 196 + width(c.zh, 40, 500, true), y1: 1040 }]));
 
@@ -308,10 +314,10 @@ function cells(t) {
     const u = snap(t, at, .22); if (!u) return;
     const x = i * w, c = Math.max(0, t - at);
     clip(x, h * (1 - u), w, h * u, () => {
-      fill(x, 0, w, h, i === 1 ? C.tint : C.page); if (i) fill(x, 0, 1.5, h, C.rule);
+      fill(x, 0, w, h, i === 1 ? '#fbe6ee' : C.soft);
       const a = { x: x + 70, y: 96, w: 500, h: 340 };
       if (i === 0) {                                       // 录屏
-        fill(a.x, a.y, a.w, a.h, C.soft);
+        fill(a.x, a.y, a.w, a.h, C.paper);
         clip(a.x, a.y, a.w, a.h, () => { for (let k = 0; k < 5; k++) { const v = 60 + 180 * Math.abs(Math.sin(c * 1.6 + k * .8)); fill(a.x + 50 + k * 84, a.y + a.h - v - 30, 60, v, k === 2 ? C.ink : C.grey); } });
         stroke(a.x - 4, a.y - 4, a.w + 8, a.h + 8, C.accent, 6);
         const s = `● 00:0${Math.min(9, Math.floor(c) + 1)}`; fill(a.x + a.w / 2 - 105, a.y + a.h + 26, 210, 56, C.bar, 13); text(s, a.x + a.w / 2, a.y + a.h + 63, 26, '#fff', 600, 'center', false);
@@ -348,7 +354,7 @@ function hand(t) {                                        // 指针：提前半�
   return p;
 }
 function look(t, k) {                                     // 第 k 款皮肤下的整张画面
-  wear(k);
+  wear(k); night = false;
   const at = SKINS[k], h = H - BAND, last = k === 4;
   fill(0, 0, W, H, C.soft);
   if (!last) {                                             // 名字和它的五个颜色
@@ -377,10 +383,10 @@ function look(t, k) {                                     // 第 k 款皮肤下�
     for (let i = 0; i < 3; i++) { g.fillStyle = C.grey; g.beginPath(); g.arc(SET.x + 26 + i * 25, SET.y + 25, 7.5, 0, 7); g.fill(); }
   }, 14);
   stroke(SET.x, SET.y, w, hh, k === 2 ? '#71717a' : C.rule, 2, 14);
-  fill(0, h, W, BAND, C.page); fill(0, h, W, 1.5, C.rule); fill(0, h - 1, W * t / DUR, 5, C.accent);
+  strip(t);
   CAPS.filter(c => t >= c.t0 && t < c.t1).forEach(c => caption(c, t));
   const v = snap(t, THEME + .75, .25), y = h + 112 + 90 * (1 - v);
-  if (v) clip(W - 716, h + 60, 620, 110, () => { text('in Settings', W - 96, y - 4, 30, C.quiet, 600, 'right', false); text('在「设置」里', W - 96, y + 38, 26, C.quiet, 500, 'right', true); });
+  if (v) clip(W - 716, h + 60, 620, 110, () => { text('in Settings', W - 96, y - 4, 30, C.ink, 600, 'right', false); text('在「设置」里', W - 96, y + 38, 26, C.ink, 500, 'right', true); });
 }
 function themes(t) {
   const k = skinAt(t), at = SKINS[k], u = k ? 1 - (1 - seg(t, at, at + .45)) ** 3 : 1;   // 起步就快，颜色和重拍同时到
@@ -404,11 +410,17 @@ function draw(now) {                                      // now 是片子里的
     CAPS.filter(c => c.big && now >= c.t0 && now < c.t1).forEach(c => caption(c, now));
     return;
   }
-  const [cx, cy, z, rot] = camera(t), b = band(t), my = lerp(H / 2, (H - BAND) / 2, b), r = selection(t), p = pointer(t);
+  const [cx, cy, z, rot] = camera(t), my = (H - BAND) / 2, r = selection(t), p = pointer(t);
   fill(0, 0, W, H, C.soft);
   g.save(); g.translate(W / 2, my); g.rotate(rot); g.scale(z, z); g.translate(-cx, -cy);
-  const strip = t >= 42.5 && t < 56;
-  if (!strip || t < 43) desk(t);
+  const joined = t >= 42.5 && t < 56;
+  if (!joined || t < 43) desk(t);
+  if (t >= 30 && t < 43) {                                 // 贴图和长图两步，不相干的窗口退进背景
+    const u = go(t, 30, .4), k = go(t, 35.6, .4);
+    for (const [name, v] of [['D', u], ['P', u], ['N', u], ['E', u], ['B', u * (1 - k)], ['C', k]]) if (v > 0) {
+      const w = WIN[name]; g.save(); g.globalAlpha = .88 * v; fill(w.x - 2, w.y - 2, w.w + 4, w.h + 4, C.soft, 10); g.restore();
+    }
+  }
   const dark = shade(t);
   if (dark) {
     g.fillStyle = `rgba(0,0,0,${dark})`; g.beginPath(); g.rect(-2000, -2000, 6000, 6000); if (r) g.rect(r.x, r.y, r.w, r.h); g.fill('evenodd');
@@ -431,7 +443,7 @@ function draw(now) {                                      // now 是片子里的
     g.drawImage(im, x, y, w, h); text(px === 832 ? L('向下滚动，或点「自动滚动」', 'Scroll down, or click Auto scroll') : L(`已拼接 ${px} px · 继续向下`, `Stitched ${px} px · Keep going`), x + 15, y + 28, 13.5, '#fff', 500);
     if (t >= 42.5) fill(x + 500, y + 7, 74, 32, 'rgba(255,255,255,.35)', 7);
   }
-  if (strip) {                                             // 框撑开，露出接好的一整张
+  if (joined) {                                            // 框撑开，露出接好的一整张
     const u = go(t, 42.5, .9), top = VIEW.y + VIEW.h - PAGE, f = mix(VIEW, { x: VIEW.x, y: top, w: VIEW.w, h: PAGE }, u);
     const veil = go(t, 42.5, .45); g.save(); g.globalAlpha = 1; const e = 3000 * veil; fill(f.x - e, f.y - e, f.w + 2 * e, f.h + 2 * e, C.soft); g.restore();
     clip(f.x, f.y, f.w, f.h, () => page(VIEW.x, top));
@@ -440,7 +452,7 @@ function draw(now) {                                      // now 是片子里的
   if (r || t < 4 || t >= 30) cursor(t, p, z);
   g.restore();
 
-  if (strip && t >= 44) {                                  // 尺寸线
+  if (joined && t >= 44) {                                  // 尺寸线
     const u = snap(t, 44.5, .25), x0 = W / 2 - 882, y0 = my + VIEW.w / 2 * z + 44;
     fill(x0, y0, 1764 * u, 3, C.ink); fill(x0, y0 - 12, 3, 27, C.ink); if (u === 1) fill(x0 + 1761, y0 - 12, 3, 27, C.ink);
     if (t >= 44.5) text(`${VIEW.w * 2} × ${PAGE * 2} px`, x0, y0 + 56, 34, C.ink, 700, 'left', false);
@@ -448,9 +460,9 @@ function draw(now) {                                      // now 是片子里的
   if (t >= CELLS[0] - .25 && t < 52) cells(t);
 
   // 复制到的文字、图片停在右下角的「剪贴板」
-  const by = H - BAND * b;
-  if (b > 0) {
-    fill(0, by, W, BAND, C.page); fill(0, by, W, 1.5, C.rule); fill(0, by - 1, W * now / DUR, 5, C.accent);
+  strip(now, close); night = close > .5;
+  if (now < 2.5) {                                         // 开场先报名字
+    const out = go(now, 2.25, .2), y = H - BAND + 134; clip(90, H - BAND + 40, 900, 140, () => { viewfinder(112, y - 48 - 150 * out, 56, 56, 17, 7, C.accent); g.fillStyle = C.accent; g.beginPath(); g.arc(101, y - 59 - 150 * out, 7, 0, 7); g.fill(); text('CaptureAnything', 200, y - 150 * out, 68, C.ink, 700, 'left', false); });
   }
   if (t >= 13 && t < 16) {
     const u = go(t, 13, .4), v = 1 - go(t, 15.75, .2), s = NOTE.lines[0], wide = Math.max(width(s, 26, 600), 300) + 56, x = W - 96 - wide, y = H - BAND + 42;
@@ -469,7 +481,7 @@ function draw(now) {                                      // now 是片子里的
 
   // 开场和片尾的三个大键帽
   const big = (inAt, down, out) => {
-    const on = [0, .25, .5].map(d => snap(t, inAt + d, .18)), gone = go(t, out, .25), s = 300, y = lerp(H / 2, (H - BAND) / 2, b) - s / 2;
+    const on = [0, .25, .5].map(d => snap(t, inAt + d, .18)), gone = go(t, out, .25), s = 300, y = (H - BAND) / 2 - s / 2;
     if (gone < 1) caps(['⌥', '⌘', 'A'], W / 2, y - gone * 900, s, t >= down ? 1 : 0, on, 'center');
   };
   if (t < 4) big(1, 2, 3.75);
@@ -477,7 +489,7 @@ function draw(now) {                                      // now 是片子里的
     big(56, 58.5, 99);
     const u = snap(t, 57.25, .25), x = W - 96; if (u) clip(x - 620, H - BAND + 60, 620, 110, () => {
       const s = 30, y = H - BAND + 112 + 90 * (1 - u); viewfinder(x - 40, y - 24, 32, 32, 10, 4, C.ink); g.fillStyle = C.ink; g.beginPath(); g.arc(x - 46, y - 30, 4, 0, 7); g.fill();
-      text('or click the menu bar icon', x - 70, y - 4, s, C.quiet, 600, 'right', false); text('也可以点菜单栏图标', x - 70, y + 38, 26, C.quiet, 500, 'right', true); });
+      text('or click the menu bar icon', x - 70, y - 4, s, C.ink, 600, 'right', false); text('也可以点菜单栏图标', x - 70, y + 38, 26, C.ink, 500, 'right', true); });
   }
 }
 
