@@ -537,7 +537,7 @@ final class App: NSObject, NSApplicationDelegate {
             if !guide.granted {
                 Permission.screen.probe { [weak guide] granted in if granted { guide?.permissionGranted() } }
             }
-        } else if let page, welcome?.page != Welcome.pageCount - 1 { welcome?.go(page) }   // 最后一页也能授权，不用退回去
+        } else if let page, welcome?.page != Welcome.lastPage { welcome?.go(page) }   // 最后一页也能授权，不用退回去
         windowsChanged()
         welcome?.show()
     }

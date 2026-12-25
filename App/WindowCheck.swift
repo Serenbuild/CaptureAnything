@@ -182,6 +182,7 @@ func checkOverlay() throws {
     try checkHotkeys()
     try checkUpdater()
     try checkOnboarding()
+    try checkFilm()
     try checkPractice()
     try checkDesign()
     try checkTextResult()
@@ -351,7 +352,7 @@ func checkOnboarding() throws {
     precondition(!Welcome.done, "fresh install shows the guide")
     let guide = Welcome(app: app)
     precondition(guide.page == 0, "starts at the beginning")
-    for page in 0..<Welcome.pageCount {
+    for page in 0...Welcome.practicePage {
         guide.go(page)
         try render(guide.window, "welcome-\(page).png")
     }
@@ -360,15 +361,15 @@ func checkOnboarding() throws {
         var asked = 0, left = false
         guide.authorize = { asked += 1 }
         guide.closed = { left = true }
-        for page in [Welcome.permissionPage, Welcome.pageCount - 1] { guide.go(page); guide.forward(); precondition(guide.page == page, "asks first") }
+        for page in [Welcome.permissionPage, Welcome.lastPage] { guide.go(page); guide.forward(); precondition(guide.page == page, "asks first") }
         precondition(asked == 2 && !left, "the main button asks for the permission")
         guide.go(Welcome.permissionPage)
         guide.bypass()
-        precondition(guide.page == Welcome.practicePage && asked == 2, "practising first is fine")
+        precondition(guide.page == Welcome.lastPage && asked == 2, "granting later is fine")
         guide.permissionGranted()
         guide.go(Welcome.permissionPage)
         guide.forward()
-        precondition(guide.page == Welcome.practicePage && asked == 2, "once allowed it is Next again")
+        precondition(guide.page == Welcome.lastPage && asked == 2, "once allowed it is Next again")
         guide.closed = nil
     }
     guide.go(Welcome.permissionPage)
@@ -404,6 +405,66 @@ func checkOnboarding() throws {
         RunLoop.current.run(until: Date().addingTimeInterval(0.02))
     }
     precondition(answered != nil, "permission probe answers")
+}
+
+/// 上手短片：翻到就放，没看完不会被习惯性点过去，离开就停。全程静音，不出声。
+func checkFilm() throws {
+    guard Bundle.main.url(forResource: "Guide", withExtension: "mp4") != nil else { print("SKIP: no film in this bundle"); return }
+    let suite = "capture-test-\(UUID().uuidString)"
+    Welcome.store = UserDefaults(suiteName: suite)!
+    defer { Welcome.store.removePersistentDomain(forName: suite); Welcome.store = .standard }
+    let guide = Welcome(app: URL(fileURLWithPath: "/Applications/CaptureAnything.app"))
+    let film = guide.film!
+    film.player.isMuted = true
+    precondition(!film.playing, "silent until the window is on screen")
+    guide.window.alphaValue = 0
+    guide.window.orderFrontRegardless()
+    func wait(_ what: String, _ done: () -> Bool) {
+        let limit = Date().addingTimeInterval(20)
+        while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        if !done() { print("TIMEOUT: \(what) · \(film.time)/\(film.length) rate=\(film.player.rate) \(String(describing: film.player.currentItem?.error))") }
+        precondition(done(), what)
+    }
+    func click(_ x: CGFloat, _ y: CGFloat) {   // 从左上角量
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guide.window.sendEvent(NSEvent.mouseEvent(with: type, location: film.convert(CGPoint(x: x, y: film.bounds.maxY - y), to: nil), modifierFlags: [],
+                timestamp: 0, windowNumber: guide.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+    }
+    wait("the film loads") { film.length > 0 }
+    precondition((55...80).contains(film.length), "about a minute: \(film.length)")
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        guide.go(Welcome.filmPage)
+        precondition(film.playing, "plays when its page opens")
+    } else { film.play() }
+    wait("the film moves") { film.time > 0.5 }
+    let main = guide.window.contentView!.subviews.compactMap { $0 as? ThemedButton }.first { $0.frame.maxX == 830 }!
+    guide.forward()
+    precondition(guide.page == Welcome.filmPage && !main.primary && main.keyEquivalent.isEmpty, "can't be clicked past by habit")
+    click(400, 225)
+    precondition(!film.playing, "a click pauses")
+    click(600, 445)
+    wait("the bottom edge seeks") { abs(film.time - film.length*0.75) < 0.5 }
+    click(768, 32)
+    precondition(!film.player.isMuted, "the speaker turns the sound on"); film.player.isMuted = true
+    click(400, 225)
+    precondition(film.playing, "a click resumes")
+    precondition(!guide.summon() && !film.playing, "a real capture silences it")
+    film.play()
+    guide.go(Welcome.permissionPage)
+    precondition(!film.playing && film.isHidden, "leaving the page stops it")
+    guide.go(Welcome.filmPage)
+    film.seek(to: film.length - 0.4)
+    film.play()
+    wait("it is watched to the end") { film.watched }
+    precondition(main.primary && main.keyEquivalent == "\r" && !film.playing, "Next lights up at the end")
+    guide.forward()
+    precondition(guide.page == Welcome.permissionPage, "and goes on")
+    guide.restart()
+    wait("it starts over") { film.playing && film.time < 5 }
+    guide.skip()
+    precondition(!film.playing && Welcome.done, "closing silences it")
+    print("PASS: getting started film plays, pauses, seeks and ends")
 }
 
 /// 动手练习：用真实的鼠标、键盘事件从头走到尾。不碰剪贴板和截图库，走错、放弃、跳过都能接着来。
@@ -473,8 +534,8 @@ func checkPractice() throws {
             }
             // 大按钮总在右下角；没做完的步骤不亮，回车也不归它。
             let main = row.first { $0.frame.maxX == 830 } as! ThemedButton
-            let practising = guide.page == Welcome.practicePage
-            precondition(main.primary == (!practising || practice.paused) && (main.keyEquivalent == "\r") == (main.primary && practice.overlay == nil),
+            let waiting = guide.page == Welcome.practicePage && !practice.paused || guide.page == Welcome.filmPage && guide.film?.watched == false
+            precondition(main.primary == !waiting && (main.keyEquivalent == "\r") == (main.primary && practice.overlay == nil),
                          "the main button lights up when the step is done")
         }
         /// 没做完：点大按钮留在原地，只说还差什么。
@@ -491,7 +552,7 @@ func checkPractice() throws {
         }
         let describe = practice.changed
         practice.changed = { describe?(); fits() }
-        for page in [0, Welcome.permissionPage, Welcome.practicePage] { guide.go(page); fits() }
+        for page in [Welcome.filmPage, Welcome.permissionPage, Welcome.lastPage, Welcome.practicePage] { guide.film?.player.isMuted = true; guide.go(page); fits() }
         precondition(practice.step == .summon && practice.idle && !practice.isHidden, "starts by asking for the shortcut")
         precondition(!guide.summon(), "a guide in the background leaves the shortcut alone")
         try render(guide, "1-summon")
@@ -621,7 +682,7 @@ func checkPractice() throws {
         precondition(practice.result?.height == Int(LongPage.length)*2, "every row is there: \(practice.result?.height ?? 0)")
         try render(guide, "8-scrolled")
         guide.forward()
-        precondition(guide.page == Welcome.pageCount - 1 && practice.isHidden, "practice leads to the summary")
+        precondition(guide.page == Welcome.lastPage && practice.isHidden, "practice leads to the summary")
         fits()
         try render(guide, "9-summary")
         guide.permissionGranted()
@@ -634,7 +695,7 @@ func checkPractice() throws {
             precondition(practice.step == step && !practice.paused, "skipping goes one step at a time")
             guide.bypass()
         }
-        precondition(guide.page == Welcome.pageCount - 1, "skipping reaches the summary")
+        precondition(guide.page == Welcome.lastPage, "skipping reaches the summary")
         guide.go(Welcome.practicePage)
         practice.go(.scroll)
         practice.overlay!.perform(.scroll)

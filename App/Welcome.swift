@@ -190,20 +190,25 @@ private final class GuideWindow: NSWindow {
     }
 }
 
-/// 首次安装的使用引导。随时可以跳过；授权时系统要求重开应用的话，下次从同一页继续。
+/// 首次安装的使用引导：看一支短片，授权，开始用；想动手的可以从最后一页进练习。
+/// 随时可以跳过；授权时系统要求重开应用的话，下次从同一页继续。
 final class Welcome: NSObject, NSWindowDelegate {
     static var store = UserDefaults.standard
     static var done: Bool {
         get { store.bool(forKey: CA_KEY_ONBOARDED) }
         set { store.set(newValue, forKey: CA_KEY_ONBOARDED) }
     }
+    static let filmPage = 0
     static let permissionPage = 1
-    static let practicePage = 2
-    static let pageCount = 4
+    static let lastPage = 2
+    /// 不在主线上，从最后一页进出。
+    static let practicePage = 3
 
     let window: NSWindow
     private(set) var page = 0
     let practice = Practice()
+    let film = Film()
+    private var filmNote = ""
     private let picture = NSImageView()
     private let track = Track()
     private let heading = NSTextField(labelWithString: "")
@@ -237,7 +242,9 @@ final class Welcome: NSObject, NSWindowDelegate {
         picture.frame = NSRect(origin: NSPoint(x: 30, y: 174), size: Illustration.size)
         practice.frame = picture.frame
         practice.changed = { [weak self] in self?.describe() }
-        practice.finished = { [weak self] in self?.go(Self.pageCount - 1) }
+        practice.finished = { [weak self] in self?.go(Self.lastPage) }
+        film?.setFrameOrigin(NSPoint(x: 30, y: picture.frame.maxY - 450))
+        film?.changed = { [weak self] in if self?.page == Self.filmPage { self?.describe() } }
         track.frame = NSRect(x: 30, y: 160, width: 800, height: 4)
         picture.imageScaling = .scaleProportionallyUpOrDown
         heading.font = .systemFont(ofSize: 19, weight: .semibold)
@@ -252,8 +259,9 @@ final class Welcome: NSObject, NSWindowDelegate {
         dots.alignment = .center
         dots.textColor = Theme.ink.accent
         dots.frame = NSRect(x: 350, y: 20, width: 160, height: 18)
-        skipper.frame = NSRect(x: 22, y: 16, width: 90, height: 26)
-        for (button, action) in [(skipper, #selector(skip)), (aside, #selector(bypass)), (again, #selector(restart)),
+        skipper.frame = NSRect(x: 28, y: 16, width: 110, height: 26)
+        skipper.alignment = .left
+        for (button, action) in [(skipper, #selector(leftmost)), (aside, #selector(bypass)), (again, #selector(restart)),
                                  (back, #selector(previous)), (next, #selector(forward))] {
             button.target = self
             button.action = action
@@ -261,7 +269,7 @@ final class Welcome: NSObject, NSWindowDelegate {
         for quiet in [skipper, aside] { quiet.isBordered = false; quiet.contentTintColor = Theme.ink.quiet }
         let languages = LanguageSwitch()
         languages.setFrameOrigin(NSPoint(x: 860 - 30 - LanguageSwitch.size.width, y: 122))
-        for v: NSView in [picture, practice, track, heading, body, note, dots, skipper, aside, again, back, next, languages] { root.addSubview(v) }
+        for v: NSView in [picture, practice, film, track, heading, body, note, dots, skipper, aside, again, back, next, languages].compactMap({ $0 }) { root.addSubview(v) }
         languageObserver = NotificationCenter.default.addObserver(forName: Language.changed, object: nil, queue: nil) {
             [weak self] _ in
             guard let self else { return }
@@ -278,10 +286,18 @@ final class Welcome: NSObject, NSWindowDelegate {
     func show() {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        if page == Self.filmPage { roll() }
+    }
+    /// 翻到短片就放；系统里开了「减弱动态效果」的，等人自己点。
+    private func roll() {
+        guard let film, window.isVisible, !film.watched, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        window.makeFirstResponder(film)
+        film.play()
     }
     // 只有用户关窗或点跳过才算结束；进程被系统重启时不会走到这里。
     func windowWillClose(_ notification: Notification) {
         practice.stop()
+        film?.pause()
         Self.done = true
         Self.store.removeObject(forKey: "onboardingStep")
         closed?()
@@ -294,46 +310,52 @@ final class Welcome: NSObject, NSWindowDelegate {
 
     /// 按了截图快捷键。正在练习就交给练习场，返回 true；窗口不在前面时照常截图。
     func summon() -> Bool {
+        film?.pause()   // 真的去截图了，片子别接着响
         guard page == Self.practicePage, window.isKeyWindow else { return false }
         practice.summon()
         return true
     }
 
     func go(_ index: Int) {
-        page = min(max(index, 0), Self.pageCount - 1)
-        Self.store.set(page, forKey: "onboardingStep")
+        page = min(max(index, 0), Self.practicePage)
+        Self.store.set(min(page, Self.lastPage), forKey: "onboardingStep")
+        filmNote = ""
+        let showing = page == Self.filmPage && film != nil
+        film?.isHidden = !showing
+        if !showing { film?.pause() }
         let practicing = page == Self.practicePage
         practice.isHidden = !practicing
         track.isHidden = !practicing
-        picture.isHidden = practicing
-        picture.image = page == 0 ? Illustration.menu() : page == Self.permissionPage ? Illustration.permission(app: app)
+        picture.isHidden = practicing || showing
+        picture.image = showing ? nil : page == Self.filmPage ? Illustration.menu() : page == Self.permissionPage ? Illustration.permission(app: app)
             : practicing ? nil : Illustration.summary()
         if practicing { practice.go(.summon) } else { practice.stop(); window.makeFirstResponder(nil); describe() }
+        if showing { roll() }
     }
 
     /// 这一页眼前该做的是授权。
     private var asking: Bool {
-        !granted && !Self.temporary(app) && (page == Self.permissionPage || page == Self.pageCount - 1)
+        !granted && !Self.temporary(app) && (page == Self.permissionPage || page == Self.lastPage)
     }
 
     /// 按当前页面和练习进度更新文字与按钮。
     private func describe() {
         window.title = L("欢迎使用 CaptureAnything", "Welcome to CaptureAnything")
-        skipper.title = L("跳过引导", "Skip Guide")
         back.title = L("上一步", "Back")
         let capture = Hotkeys.label(for: "capture")
         let trigger = capture.isEmpty ? L("菜单里的「截图」", "Capture in the menu") : capture
-        let last = page == Self.pageCount - 1, temporary = Self.temporary(app)
+        let last = page == Self.lastPage, temporary = Self.temporary(app)
         let content: (String, String)
         switch page {
-        case 0:
-            content = (L("它待在菜单栏里", "It lives in the menu bar"),
-                       L("平时没有窗口。点右上角的取景框图标，或按快捷键开始。\n截图、识别和保存都在这台 Mac 上完成。", "There's usually no window. Click the viewfinder icon at the top right, or press a shortcut.\nCapturing, reading text and saving all happen on this Mac."))
+        case Self.filmPage:
+            content = (L("一分钟，看懂怎么用", "See how it works in a minute"),
+                       L("它平时待在菜单栏里，没有窗口。按 \(trigger) 开始截图。", "It lives in the menu bar, with no window. Press \(trigger) to capture.")
+                       + (film == nil || capture == "⌥⌘A" ? "" : L("\n短片里按的是默认的 ⌥⌘A，你这里已经改过了。", "\nThe video shows the default ⌥⌘A; yours is different.")))
         case Self.permissionPage:
             content = (granted ? L("屏幕录制权限已开启", "Screen Recording is allowed") : L("允许录制屏幕", "Allow screen recording"),
                        temporary ? L("请先把应用拖进「应用程序」文件夹，再从那里打开，然后授权。", "First drag the app into Applications and open it from there, then allow access.")
-                       : granted ? L("可以继续了。接下来动手练一遍，大约一分钟。", "You can continue. Next, a hands-on practice of about a minute.")
-                       : L("系统要求授权后才能截图。点右下角的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。\n也可以点「稍后授权」，先动手练习，练习不需要权限。", "macOS asks for this before any capture. Open System Settings below, drag the icon into the list and turn it on.\nOr choose Not Now to practise first; practising needs no permission."))
+                       : granted ? L("可以继续了。", "You can continue.")
+                       : L("系统要求授权后才能截图。点右下角的按钮会打开系统设置，并在旁边给你一个可拖动的图标，拖进列表、打开开关即可。\n也可以点「稍后授权」，第一次截图时再办。", "macOS asks for this before any capture. Open System Settings below, drag the icon into the list and turn it on.\nOr choose Not Now and do it at your first capture."))
         case Self.practicePage:
             content = ("\(practice.step.rawValue + 1) / \(Practice.Step.allCases.count)   " + practice.title, practice.detail)
         default:
@@ -346,33 +368,39 @@ final class Welcome: NSObject, NSWindowDelegate {
         heading.stringValue = content.0
         body.stringValue = content.1
         let practicing = page == Self.practicePage
-        note.isHidden = !practicing
-        note.stringValue = practice.note
-        note.textColor = practice.note.hasPrefix("✓") ? Theme.ink.success : Theme.ink.accent
+        let watching = page == Self.filmPage && film?.watched == false
+        note.stringValue = practicing ? practice.note : watching ? filmNote : ""
+        note.textColor = note.stringValue.hasPrefix("✓") ? Theme.ink.success : Theme.ink.accent
         track.done = practice.step.rawValue + (practice.paused ? 1 : 0)
-        // 练习没做成之前「下一步」不亮，点了也不会跳过去。
-        let waiting = practicing && !practice.paused
+        // 练习没做成、短片没看完，「下一步」不亮，点了也不会跳过去。
+        let waiting = watching || (practicing && !practice.paused)
         next.title = asking ? L("打开系统设置并授权", "Open System Settings") : last ? L("开始使用", "Get Started") : L("下一步", "Next")
         next.primary = !waiting
         // 截图界面开着时，回车归它。
         next.keyEquivalent = waiting || (practicing && practice.overlay != nil) ? "" : "\r"
-        aside.title = practicing ? L("跳过这步", "Skip Step") : last ? L("以后再说", "Not Now") : L("稍后授权", "Not Now")
+        aside.title = watching ? L("跳过短片", "Skip Video") : practicing ? L("跳过这步", "Skip Step") : last ? L("以后再说", "Not Now") : L("稍后授权", "Not Now")
         aside.isHidden = !waiting && !asking
         again.title = L("再看一遍", "Start Over")
         again.isHidden = !last || asking
         back.isHidden = page == 0
-        skipper.isHidden = last
+        skipper.title = last ? L("动手练一遍", "Practice") : practicing ? L("结束练习", "End Practice") : L("跳过引导", "Skip Guide")
         var right: CGFloat = 830
         for (button, width) in [(next, asking ? 164 : 116), (back, 96), (again, 96)] as [(NSButton, CGFloat)] {
             button.frame = NSRect(x: right - width, y: 12, width: width, height: 32)
             right -= width + 6
         }
         aside.frame = again.frame.insetBy(dx: 0, dy: 3)
-        dots.stringValue = (0..<Self.pageCount).map { $0 == page ? "●" : "○" }.joined(separator: " ")
+        dots.stringValue = (0...Self.lastPage).map { $0 == min(page, Self.lastPage) ? "●" : "○" }.joined(separator: " ")
     }
 
     @objc func forward() {
         if asking { authorize?() }
+        else if page == Self.filmPage, let film, !film.watched {
+            let left = Int(max(film.length - film.time, 0).rounded(.up))
+            filmNote = L("短片还有 \(left) 秒；不想看就点「跳过短片」。", "\(left) seconds to go, or choose Skip Video.")
+            if !film.playing { film.play() }
+            describe(); shake()
+        }
         else if page != Self.practicePage { leave() }
         else if practice.paused { practice.advance() }
         else { practice.nudge(); shake() }
@@ -382,9 +410,13 @@ final class Welcome: NSObject, NSWindowDelegate {
         if page == Self.practicePage { practice.advance() } else { leave() }
     }
     private func leave() {
-        if page == Self.pageCount - 1 { window.close() } else { go(page + 1) }
+        if page == Self.lastPage { window.close() } else { go(page + 1) }
     }
-    @objc private func restart() { go(0) }
+    @objc func restart() {
+        go(Self.filmPage)
+        film?.seek(to: 0)
+        film?.play()
+    }
     /// 提示晃一下，免得点了「下一步」以为没反应。
     private func shake() {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
@@ -395,9 +427,11 @@ final class Welcome: NSObject, NSWindowDelegate {
         note.layer?.add(motion, forKey: "shake")
     }
     @objc private func previous() {
-        if page == Self.practicePage && practice.previous() { return }
-        go(page - 1)
-        if page == Self.practicePage { practice.go(Practice.Step.allCases.last!) }   // 从总结退回来，接着最后一步
+        if page != Self.practicePage || !practice.previous() { go(page - 1) }   // 练习排在最后一页后面，退到头就回到那里
+    }
+    /// 左下角的小字：主线上是跳过引导，最后一页进练习，练习里回最后一页。
+    @objc private func leftmost() {
+        if page == Self.lastPage { go(Self.practicePage) } else if page == Self.practicePage { go(Self.lastPage) } else { skip() }
     }
     @objc func skip() { window.close() }
 }

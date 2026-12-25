@@ -47,6 +47,7 @@ for ARCH in "${ARCHS[@]}"; do
     strip -x "$AGENT" "$BIN"
     cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
     cp App/Info.plist "$APP/Contents/Info.plist"
+    cp App/Guide.mp4 "$APP/Contents/Resources/Guide.mp4"   # 上手短片，由 film/build.sh 生成
     plutil -lint "$APP/Contents/Info.plist"
     # hardened runtime 挡住 DYLD_INSERT_LIBRARIES，别的程序不能借本应用的录屏和辅助功能权限。
     codesign --force --options runtime --sign - --identifier com.serenbuild.CaptureAnything.worker "$BIN"
