@@ -292,6 +292,10 @@ private func checkReviewLock() throws {
 }
 
 // 系统中途停掉采集：文件能写完，但要说清楚没录完。自己从系统菜单里停的不算。
+private final class Silent: NSObject, SCStreamDelegate {
+    var heard: [Int] = []
+    func stream(_ stream: SCStream, didStopWithError error: Error) { heard.append((error as NSError).code) }
+}
 private func checkInterruptedRecording() throws {
     for (code, cut) in [(-3815, true), (SCStreamError.Code.userStopped.rawValue, false)] {
         let folder = try temporary("interrupted")
@@ -300,7 +304,8 @@ private func checkInterruptedRecording() throws {
                                 url: folder.appendingPathComponent("a.mp4"), audio: false)
         let (writer, video, _) = try Recorder.writer(recorder.url, width: 640, height: 400, audio: false)
         requireTest(writer.startWriting(), "writer starts")
-        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: recorder)
+        let system = Silent()   // 这个采集没真正开始过，系统自己的回调不能混进来
+        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: system)
         (recorder.writer, recorder.video, recorder.stream) = (writer, video, stream)
         let start = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(value: 2, timescale: 1))
         for i in 0..<20 {
@@ -313,7 +318,11 @@ private func checkInterruptedRecording() throws {
         wait("recording ends") { result != nil }
         guard case .success? = result else { requireTest(false, "the first part is kept"); return }
         requireTest(Recorder.playable(recorder.url), "the first part plays")
-        requireTest(recorder.interrupted == cut, "stop reason \(code) is reported as cut short: \(cut)")
+        requireTest(recorder.interrupted == cut, "stop reason \(code) is reported as cut short: \(cut)" +
+                    " · writer \(writer.status.rawValue) \(writer.error.map { "\($0 as NSError)" } ?? "") · system \(system.heard)")
+        if !system.heard.isEmpty || writer.status != .completed {
+            print("NOTE: stop reason \(code), writer \(writer.status.rawValue) \(writer.error.map { "\($0 as NSError)" } ?? ""), system \(system.heard)")
+        }
     }
 }
 private func frame(_ time: CMTime) -> CMSampleBuffer {

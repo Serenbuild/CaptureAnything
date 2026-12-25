@@ -7,7 +7,26 @@ func requireTest(_ condition: Bool, _ message: String) {
     }
 }
 
+/// 自检卡住时不干等：到时限还没跑完，就打印各线程停在哪里，再退出。
+private func watchdog(_ limit: TimeInterval = 300) {
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + limit) {
+        let report = FileManager.default.temporaryDirectory.appendingPathComponent("capture-stuck-\(UUID().uuidString).txt")
+        let sample = Process()
+        sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sample.arguments = ["\(getpid())", "2", "-file", report.path]
+        try? sample.run()
+        sample.waitUntilExit()
+        let lines = ((try? String(contentsOf: report, encoding: .utf8)) ?? "no sample").split(separator: "\n")
+            .prefix { !$0.hasPrefix("Binary Images") }   // 后面全是系统库清单
+        try? FileManager.default.removeItem(at: report)
+        FileHandle.standardError.write(Data((lines.prefix(300).joined(separator: "\n") +
+            "\nFAILED: self-test still running after \(Int(limit)) seconds\n").utf8))
+        _exit(1)   // 主线程可能正占着锁，不走正常的退出流程
+    }
+}
+
 func selfTest() throws {
+    watchdog()
     try checkDocumentStitch()
     let w = 1200, h = 2560
     guard let ctx = bitmap(w,h) else { throw CaptureError.bitmap }
