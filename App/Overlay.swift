@@ -58,7 +58,7 @@ final class OverlayView: NSView {
     private var clickedMark = false
     private var readJob: DispatchWorkItem?
     /// 已经提醒过「标注带不过去」的操作，以及当时的标注版本。
-    private var warned: (action: ToolbarAction, revision: Int)?
+    private var warned: (action: ToolbarAction, revision: Int, at: TimeInterval)?
     private var recognizing = false
     /// 一次只认一张，反复挪选区时不会叠着占内存。
     private static let readQueue = DispatchQueue(label: "com.serenbuild.CaptureAnything.livetext", qos: .userInitiated)
@@ -287,7 +287,8 @@ final class OverlayView: NSView {
     }
 
     private func resize(to rect: CGRect) {
-        guard let canvas, let old = selection else { return }
+        // 正在识别、或遮挡还没确认时，底图不能换：候选框是按现在的画面算的，挪动就会清掉或错位。
+        guard let canvas, let old = selection, !busy, !canvas.reviewing else { return }
         let area = snapped(rect)
         guard area.width >= 8, area.height >= 8, let part = crop(area) else { return }
         selection = area
@@ -348,8 +349,11 @@ final class OverlayView: NSView {
             guard !canvas.reviewing else { return }
             canvas.finishText()
             // 长图和录屏取的是实时画面，画好的标注和遮挡带不过去。先说清楚，再点一次才继续。
-            if !canvas.marks.isEmpty && (warned?.action != action || warned?.revision != canvas.revision) {
-                warned = (action, canvas.revision)
+            // 双击算一次，免得提醒还没看见就过去了。
+            let now = ProcessInfo.processInfo.systemUptime
+            let seen = warned?.action == action && warned?.revision == canvas.revision
+            if !canvas.marks.isEmpty && (!seen || now - (warned?.at ?? now) < NSEvent.doubleClickInterval) {
+                if !seen { warned = (action, canvas.revision, now) }
                 status = L("长图和录屏不会带上标注和遮挡 · 再点一次继续", "Marks and masks won't carry over · Click again to go on")
                 break
             }
@@ -575,6 +579,8 @@ final class OverlayView: NSView {
 
     override func keyDown(with event: NSEvent) {
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        // 按住不放只对方向键有意义；其余的键重复触发，会把「再按一次才继续」的确认直接冲过去。
+        if event.isARepeat && !(123...126).contains(event.keyCode) { return }
         if event.keyCode == 53 { done?(nil); return }
         if Hotkeys.matches("ocr", event) { extractText(); return }
         if selection == nil {

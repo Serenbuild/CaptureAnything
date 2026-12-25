@@ -11,6 +11,26 @@ func copyLocal(_ data: Data, type: NSPasteboard.PasteboardType) -> Bool {
     return board.setData(data, forType: type)
 }
 
+func copyFiles(_ files: [URL]) -> Bool {
+    let board = clipboard
+    board.prepareForNewContents(with: .currentHostOnly)
+    return board.writeObjects(files.map { $0 as NSURL })
+}
+
+/// 稍后才写剪贴板的一次复制（长图要先压缩，取字要先识别）。发起时领一张票，
+/// 写之前看它还算不算数：期间又复制了别的，不管是在本应用还是别处，都不能再盖上去。
+struct CopyTicket {
+    private static var latest = 0
+    private let number: Int
+    private let count: Int
+    init() {
+        Self.latest += 1
+        number = Self.latest
+        count = clipboard.changeCount
+    }
+    var valid: Bool { number == Self.latest && clipboard.changeCount == count }
+}
+
 func copyText(_ text: String) -> Bool {
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
     let board = clipboard
@@ -290,9 +310,10 @@ final class Editor: NSObject, NSWindowDelegate {
             do {
                 let data = try png(self.canvas.export())
                 try data.write(to: url, options: .atomic)
-                copyLocal(data, type: .png)
+                let copied = copyLocal(data, type: .png)
                 self.keep(data)
-                self.status.stringValue = L("已保存 PNG 并复制", "PNG saved and copied")
+                self.status.stringValue = copied ? L("已保存 PNG 并复制", "PNG saved and copied")
+                    : L("已保存 PNG，但无法写入剪贴板", "PNG saved, but couldn't write to the clipboard")
             } catch { NSAlert(error: error).beginSheetModal(for: self.window) }
         }
     }
@@ -301,7 +322,7 @@ final class Editor: NSObject, NSWindowDelegate {
         do {
             let frame = try canvas.export()
             let data = try png(frame)
-            copyLocal(data, type: .png)
+            if !copyLocal(data, type: .png) { status.stringValue = L("无法写入剪贴板", "Couldn't write to the clipboard") }
             keep(data)
             pin?(frame)
         } catch { status.stringValue = error.localizedDescription }

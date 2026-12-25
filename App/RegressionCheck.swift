@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import ScreenCaptureKit
 
 // 审查中发现的问题，各留一条用例防止再犯。只编进测试版。
 private func wait(_ what: String, _ limit: TimeInterval = 20, _ done: () -> Bool) {
@@ -18,6 +19,29 @@ private func temporary(_ name: String) throws -> URL {
     return url
 }
 
+/// 白底黑字的一张图，每段文字给出左上角位置。
+private func written(_ w: Int, _ h: Int, _ lines: [(String, CGFloat, CGFloat)]) throws -> CGImage {
+    try flattened(plain(w, h, 1)) { _ in
+        for (text, x, y) in lines {
+            (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 28), .foregroundColor: NSColor.black])
+        }
+    }
+}
+private func key(_ code: UInt16, _ text: String = "", _ flags: NSEvent.ModifierFlags = [], held: Bool = false) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                     characters: text, charactersIgnoringModifiers: text, isARepeat: held, keyCode: code)!
+}
+private func read(_ image: CGImage) -> String {
+    var text: String?
+    recognize(image) { text = (try? $0.get()) ?? "" }
+    wait("text is read") { text != nil }
+    return text!
+}
+private func clipboardSize() -> String {
+    clipboard.data(forType: .png).flatMap(NSBitmapImageRep.init(data:)).map { "\($0.pixelsWide)x\($0.pixelsHigh)" } ?? "no image"
+}
+
 func checkRegressions() throws {
     let root = Store.root, board = clipboard
     let suite = "capture-test-\(UUID().uuidString)", prefs = Prefs.defaults
@@ -33,10 +57,15 @@ func checkRegressions() throws {
     try checkGIF()
     try checkUnsavedEditor()
     checkMaskWarning()
+    try checkReviewLock()
+    try checkInterruptedRecording()
+    try checkCopyOrder()
+    try checkReplacedFile()
     try checkMaskColumns()
     try checkLibraryFiles()
     checkOfficialLinks()
     print("PASS: recording fragments, GIF export after closing, unsaved editor, mask warning, distant form fields, library files, release links")
+    print("PASS: selection locked while masking, held keys, interrupted capture, clipboard order, private notices, replaced files")
 }
 
 /// 每帧一种灰度，方便核对取到的是哪一帧。
@@ -176,6 +205,12 @@ private func checkMaskWarning() {
         view.perform(action)
         requireTest(outcome == nil, "a new mask is announced again")
         view.perform(action)
+        requireTest(outcome == nil, "a double click is one answer")
+        RunLoop.current.run(until: Date().addingTimeInterval(NSEvent.doubleClickInterval + 0.05))
+        let letter = key(action == .scroll ? 37 : 15, action == .scroll ? "l" : "r", held: true)
+        for _ in 0..<5 { view.keyDown(with: letter) }
+        requireTest(outcome == nil, "holding the key is not a second answer")
+        view.perform(action)
         requireTest(outcome != nil, "the second press goes on")
 
         let clean = OverlayView(size: CGSize(width: 700, height: 400), image: plain(700, 400), scale: 1, windows: [], origin: .zero)
@@ -220,6 +255,162 @@ private func checkMaskColumns() throws {
     requireTest(try Privacy.candidates(form([("姓名", 40), ("电话", 420), ("地址", 800)])).count <= 1, "a table header is left alone")
     requireTest(try Privacy.candidates(form([("Version", 40), ("release 12", 560)])).isEmpty, "ordinary columns are left alone")
     requireTest(Privacy.isLabel("登录密码：") && !Privacy.isLabel("密码：hello") && !Privacy.isLabel("截图"), "bare labels")
+}
+
+// 正在识别或复核时挪动选区：候选框会被清掉或错位，原文就跟着复制出去了。
+private func checkReviewLock() throws {
+    let page = try written(1000, 500, [("password: hunter2secret", 120, 200), ("ordinary line of text", 120, 320)])
+    func start() -> (view: OverlayView, outcome: () -> Outcome?) {
+        let view = OverlayView(size: CGSize(width: 1000, height: 500), image: page, scale: 1, windows: [], origin: .zero)
+        var outcome: Outcome?
+        view.done = { outcome = $0 }
+        view.select(CGRect(x: 60, y: 60, width: 800, height: 380))
+        return (view, { outcome })
+    }
+    let arrows = (123...126).map { key(UInt16($0), "", .shift) }
+
+    // 识别还没回来就按方向键：框必须仍然对得上画面。
+    let (view, outcome) = start(), canvas = view.canvas!, place = canvas.frame
+    view.perform(.mask)
+    for _ in 0..<4 { view.keyDown(with: arrows[2]) }
+    wait("masks are found") { canvas.reviewing }
+    requireTest(canvas.frame == place, "the selection stays while text is read")
+    let found = canvas.candidates
+    requireTest(try found == Privacy.candidates(canvas.image), "masks line up with the picture")
+    // 复核中：方向键和删除键都不能动候选框。
+    for event in arrows + [key(51)] { view.keyDown(with: event) }
+    requireTest(canvas.reviewing && canvas.candidates == found && canvas.frame == place, "nothing moves during review")
+    view.keyDown(with: key(36, "\r"))
+    requireTest(outcome() == nil && !canvas.reviewing && canvas.marks.count == found.count, "Return confirms the masks first")
+    // 确认之后可以再挪，遮挡跟着画面走。
+    view.keyDown(with: arrows[2])
+    requireTest(canvas.frame != place, "moving works again after review")
+    view.keyDown(with: key(36, "\r"))
+    guard case .copy(let image)? = outcome() else { requireTest(false, "copied"); return }
+    let text = read(image)
+    requireTest(!text.contains("hunter2") && text.contains("ordinary"), "the secret is masked in the copy: \(text)")
+}
+
+// 系统中途停掉采集：文件能写完，但要说清楚没录完。自己从系统菜单里停的不算。
+private func checkInterruptedRecording() throws {
+    for (code, cut) in [(-3815, true), (SCStreamError.Code.userStopped.rawValue, false)] {
+        let folder = try temporary("interrupted")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let recorder = Recorder(screen: NSScreen.main!, area: CGRect(x: 0, y: 0, width: 640, height: 400),
+                                url: folder.appendingPathComponent("a.mp4"), audio: false)
+        let (writer, video, _) = try Recorder.writer(recorder.url, width: 640, height: 400, audio: false)
+        requireTest(writer.startWriting(), "writer starts")
+        let stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: recorder)
+        (recorder.writer, recorder.video, recorder.stream) = (writer, video, stream)
+        let start = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(value: 2, timescale: 1))
+        for i in 0..<20 {
+            wait("writer ready") { video.isReadyForMoreMediaData }
+            recorder.stream(stream, didOutputSampleBuffer: frame(CMTimeAdd(start, CMTime(value: CMTimeValue(i), timescale: 10))), of: .screen)
+        }
+        var result: Result<URL, Error>?
+        recorder.done = { result = $0 }
+        recorder.stream(stream, didStopWithError: NSError(domain: SCStreamErrorDomain, code: code))
+        wait("recording ends") { result != nil }
+        guard case .success? = result else { requireTest(false, "the first part is kept"); return }
+        requireTest(Recorder.playable(recorder.url), "the first part plays")
+        requireTest(recorder.interrupted == cut, "stop reason \(code) is reported as cut short: \(cut)")
+    }
+}
+private func frame(_ time: CMTime) -> CMSampleBuffer {
+    var pixels: CVPixelBuffer?, format: CMVideoFormatDescription?, buffer: CMSampleBuffer?
+    CVPixelBufferCreate(nil, 640, 400, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pixels)
+    CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixels!, formatDescriptionOut: &format)
+    var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
+    CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pixels!, formatDescription: format!,
+                                             sampleTiming: &timing, sampleBufferOut: &buffer)
+    let info = CMSampleBufferGetSampleAttachmentsArray(buffer!, createIfNecessary: true) as! [NSMutableDictionary]
+    info[0][SCStreamFrameInfo.status.rawValue] = SCFrameStatus.complete.rawValue
+    return buffer!
+}
+
+// 长图要压缩一会儿：写剪贴板之前又复制了别的，后来的优先，长图也不能丢。
+private func checkCopyOrder() throws {
+    let c = bitmap(2000, 9000)!
+    arc4random_buf(c.data!, c.bytesPerRow * 9000)
+    let long = c.makeImage()!, app = App()
+    app.exitsWhenIdle = false
+    func toast() -> String { (app.toast?.contentView?.subviews.first as? NSTextField)?.stringValue ?? "" }
+    func finish() { wait("copies finish") { app.activity.running == 0 } }
+    let before = Store.list().count
+
+    app.deliver(long, app: "")
+    finish()
+    requireTest(clipboardSize() == "2000x9000", "a long image is copied when nothing else was")
+    app.deliver(long, app: "")
+    app.deliver(plain(300, 200), app: "")
+    finish()
+    requireTest(clipboardSize() == "300x200", "the later capture wins: \(clipboardSize())")
+    app.deliver(long, app: "")
+    requireTest(copyText("typed elsewhere"), "text copied")
+    finish()
+    requireTest(clipboard.string(forType: .string) == "typed elsewhere", "text copied meanwhile stays")
+    requireTest(toast().contains("没有覆盖") && Store.list().count == before + 4, "every image is still in the library: \(toast())")
+
+    Prefs.autoSave = false
+    app.deliver(long, app: "")
+    requireTest(copyText("typed elsewhere"), "text copied")
+    finish()
+    let editor = NSApp.windows.compactMap { $0.isVisible ? $0.delegate as? Editor : nil }.first
+    requireTest(editor?.unsaved == true && Store.list().count == before + 4, "without a library the image opens instead of vanishing")
+    editor?.window.close()
+    Prefs.autoSave = true
+
+    // 取字：提示条不带原文；期间复制过别的，就改为弹出结果窗口。
+    let code = try written(700, 120, [("code 837261 for 62220212345", 20, 40)])
+    Prefs.textWindow = false
+    app.readText(code)
+    finish()
+    requireTest(clipboard.string(forType: .string)?.contains("837261") == true, "text is copied")
+    requireTest(toast().contains("已复制") && !toast().contains("837") && !toast().contains("code"), "the notice shows no text: \(toast())")
+    app.readText(code)
+    requireTest(copyText("typed elsewhere"), "text copied")
+    finish()
+    requireTest(clipboard.string(forType: .string) == "typed elsewhere", "recognised text does not replace it")
+    let window = NSApp.windows.first { $0.isVisible && $0.delegate is TextResult }
+    requireTest(window != nil, "and is shown in its window")
+    window?.close()
+    Prefs.textWindow = true
+}
+
+// 截图库开着时文件被别的程序原地换掉：预览要跟着变，没看过的内容不能直接复制出去。
+private func checkReplacedFile() throws {
+    let url = try Store.save(png(plain(600, 400, 0)), app: "Replaced")
+    let library = Library()
+    var message = ""
+    library.notify = { message = $0 }
+    library.show()
+    let grid = library.window.contentView!.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSCollectionView }.first!
+    func index() -> IndexPath { IndexPath(item: Store.list().firstIndex { $0.url.lastPathComponent == url.lastPathComponent }!, section: 0) }
+    func brightness() -> CGFloat {
+        guard let view = grid.item(at: index())?.view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return -1 }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep.colorAt(x: rep.pixelsWide/2, y: rep.pixelsHigh/6)?.usingColorSpace(.sRGB)?.brightnessComponent ?? -1
+    }
+    grid.scrollToItems(at: [index()], scrollPosition: .centeredVertically)
+    wait("first preview") { (0...0.2).contains(brightness()) }
+
+    // 原地写入：路径、名字、顺序都不变。
+    try png(plain(600, 400, 1)).write(to: url)
+    clipboard.clearContents()
+    grid.selectionIndexPaths = [index()]
+    library.perform(NSSelectorFromString("copySelected"))
+    requireTest(clipboard.data(forType: .png) == nil && message.contains("有变化"), "an unseen version is not copied: \(message)")
+    wait("the preview follows the file") { brightness() > 0.8 }
+    grid.selectionIndexPaths = [index()]
+    library.perform(NSSelectorFromString("copySelected"))
+    requireTest(clipboardSize() == "600x400" && message.contains("已复制"), "copied after a fresh look")
+
+    grid.selectionIndexPaths = [index()]
+    try FileManager.default.removeItem(at: url)
+    clipboard.clearContents()
+    library.perform(NSSelectorFromString("copySelected"))
+    requireTest(message.contains("有变化") && clipboard.types?.isEmpty != false, "a missing file is not reported as copied: \(message)")
+    library.window.close()
 }
 
 private func checkLibraryFiles() throws {

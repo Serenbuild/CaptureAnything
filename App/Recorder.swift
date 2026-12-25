@@ -10,9 +10,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let area: CGRect
     private let audio: Bool
     private let queue = DispatchQueue(label: "com.serenbuild.CaptureAnything.record", qos: .userInitiated)
-    private var stream: SCStream?
-    private var writer: AVAssetWriter?
-    private var video: AVAssetWriterInput?
+    // 这三样自检会换成自己准备的。
+    var stream: SCStream?
+    var writer: AVAssetWriter?
+    var video: AVAssetWriterInput?
     private var sound: AVAssetWriterInput?
     private var last: CMSampleBuffer?
     private var started = false
@@ -25,6 +26,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stopRequested = false
     /// 中途出错、只留下前面一部分。
     private(set) var interrupted = false
+    /// 停止录制那一刻领的票，写完文件后凭它复制。
+    private(set) var ticket: CopyTicket?
     var done: ((Result<URL, Error>) -> Void)?
     var windowNumbers: [Int] { [hud.windowNumber, guide.windowNumber] }
 
@@ -163,11 +166,18 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        DispatchQueue.main.async { self.finish() }
+        // 从系统菜单栏点「停止共享」是正常结束；其余（显示器断开、系统中断等）都算没录完。
+        let error = error as NSError
+        let chosen = error.domain == SCStreamErrorDomain && error.code == SCStreamError.Code.userStopped.rawValue
+        DispatchQueue.main.async {
+            if !self.stopRequested && !chosen { self.interrupted = true }
+            self.finish()
+        }
     }
 
     @objc func finish() {
         guard !stopRequested || stream != nil else { return }
+        if !stopRequested { ticket = CopyTicket() }
         stopRequested = true
         guard let stream else { return }   // 还没启动完，启动后立即停止。
         self.stream = nil

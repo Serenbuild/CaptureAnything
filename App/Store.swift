@@ -28,10 +28,12 @@ enum Store {
     enum Kind: Int {
         case shot = 1, long, video
     }
-    struct Item {
+    struct Item: Equatable {
         let url: URL
         let kind: Kind
         let date: Date
+        /// 文件内容的版本：同一个路径被换成别的内容，也要当成变化。
+        let version: String
         var name: String { url.deletingPathExtension().lastPathComponent }
     }
 
@@ -77,10 +79,19 @@ enum Store {
             case "mp4", "mov", "gif": kind = .video
             default: continue
             }
-            items.append(Item(url: url, kind: kind, date: values.creationDate ?? .distantPast))
+            guard let version = version(url) else { continue }
+            items.append(Item(url: url, kind: kind, date: values.creationDate ?? .distantPast, version: version))
         }
         return items.sorted { $0.date > $1.date }
     }
+
+    private static func version(_ url: URL) -> String? {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        return "\(info.st_ino) \(info.st_size) \(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
+    }
+    /// 文件还在，而且和列出来时是同一份内容。
+    static func unchanged(_ item: Item) -> Bool { version(item.url) == item.version }
 
     /// 长图靠文件名里的标签认，中英文两种都要认；改名后标签没了，就看文件上留的记号。
     private static let longMark = CA_IDENTIFIER + ".long"

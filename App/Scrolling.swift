@@ -320,13 +320,14 @@ final class Scrolling: NSObject {
             say(auto ? L("滚动中 · Esc 暂停 · \(total) px", "Scrolling · Esc pauses · \(total) px") : L("已拼接 \(total) px · 继续向下", "Stitched \(total) px · Keep going"))
         case 0:
             failures = 0
-            // 一直在滚、画面却不再变化，就是到底了。
+            // 一直在滚、画面却找不到位移，多半是到底了；也可能是内容太淡或太窄认不出，所以不把话说死。
             if auto && Date().timeIntervalSince(lastGain) > 1.8 && posted - anchor > 200 {
                 reachedBottom = true
-                pauseAuto(L("已到底部 · \(total) px，点完成", "Bottom · \(total) px · Click Done"))
+                pauseAuto(L("看起来到底了 · \(total) px，点完成", "Likely the end · \(total) px · Click Done"))
             }
         case -2: halt(L("已达高度上限，请点完成", "Height limit reached · Click Done")); return
         case -4: halt(L("画面尺寸变化，已停止采集", "Stopped · The size changed")); return
+        case -5: halt(L("内存不足，已停止采集", "Stopped · Not enough memory")); return
         default:
             if auto {
                 if status == -3 { lastGain = Date() }       // 正在滚过已经采过的部分

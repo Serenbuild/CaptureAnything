@@ -17,7 +17,7 @@ final class App: NSObject, NSApplicationDelegate {
     private var textReturn: NSRunningApplication?
     /// 刚拿到屏幕权限、而本进程还缓存着旧状态。
     private var stalePermission = false
-    private var toast: NSPanel?
+    private(set) var toast: NSPanel?
     private var starting = false
     let activity = Activity()
     /// 正在等文件写完再退出。
@@ -267,18 +267,29 @@ final class App: NSObject, NSApplicationDelegate {
     // MARK: 结果处理
 
     /// 复制到剪贴板并按设置存进截图库，不弹任何窗口。
-    private func deliver(_ image: CGImage, app: String, tag: String = "", then: (() -> Void)? = nil) {
-        let end = activity.begin(saving: true)
+    func deliver(_ image: CGImage, app: String, tag: String = "", then: (() -> Void)? = nil) {
+        let end = activity.begin(saving: true), ticket = CopyTicket()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> Data in try png(image) }
             DispatchQueue.main.async {
                 switch result {
                 case .success(let data):
-                    if copyLocal(data, type: .png) { then?() }
-                    else { self.notify(L("无法写入剪贴板", "Couldn't write to the clipboard")) }
+                    let valid = ticket.valid, copied = valid && copyLocal(data, type: .png)
+                    if copied { then?() }
+                    var stored = false
                     if Prefs.autoSave {
-                        do { try Store.save(data, app: app, tag: tag); self.library?.reload() }
-                        catch { self.notify(L("已复制，但存入截图库失败：\(error.localizedDescription)", "Copied, but not saved to the library: \(error.localizedDescription)")) }
+                        do { try Store.save(data, app: app, tag: tag); stored = true; self.library?.reload() }
+                        catch {
+                            if copied { self.notify(L("已复制，但存入截图库失败：\(error.localizedDescription)", "Copied, but not saved to the library: \(error.localizedDescription)")) }
+                        }
+                    }
+                    if !copied {
+                        // 剪贴板和截图库里都没有的话，在编辑器里打开，不能让图就这么没了。
+                        if !stored, let screen = NSScreen.main { self.open(image, app: app, screen: screen) }
+                        let reason = valid ? L("无法写入剪贴板", "Couldn't write to the clipboard")
+                            : L("剪贴板里已有更新的内容，没有覆盖", "Kept the newer clipboard contents")
+                        self.notify(reason + (stored ? L(" · 图片在截图库里", " · The image is in the library")
+                                              : L(" · 图片已在编辑器里打开", " · The image is open in the editor")))
                     }
                 case .failure(let error): self.notify(error.localizedDescription)
                 }
@@ -305,20 +316,22 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func readText(_ image: CGImage) {
+    func readText(_ image: CGImage) {
         let end = activity.begin()
+        let ticket = Prefs.textWindow ? nil : CopyTicket()
         recognize(image) { result in
             switch result {
             case .success(let text):
-                if Prefs.textWindow { self.showText(text) }
-                else {
-                    let preview = text.replacingOccurrences(of: "\n", with: " ")
-                    let head = preview.count > 28 ? String(preview.prefix(28)) + "…" : preview
-                    self.notify(copyText(text) ? L("已复制 \(text.count) 字：\(head)", "Copied \(text.count) characters: \(head)") : L("复制失败", "Copy failed"))
+                // 提示条谁都看得见，投屏和录屏时也在，所以只报字数，不带原文。
+                if ticket?.valid == true {
+                    self.notify(copyText(text) ? L("已复制 \(text.count) 字", "Copied \(text.count) characters") : L("复制失败", "Copy failed"))
+                } else {
+                    self.showText(text)
+                    if ticket != nil { self.notify(L("剪贴板里已有更新的内容，没有覆盖", "Kept the newer clipboard contents")) }
                 }
             case .failure(let error):
                 self.notify(error.localizedDescription)
-                if Prefs.textWindow && self.textResult == nil { self.restoreFocus() }
+                if ticket == nil && self.textResult == nil { self.restoreFocus() }
             }
             end()
         }
@@ -431,15 +444,19 @@ final class App: NSObject, NSApplicationDelegate {
             let session = Recorder(screen: screen, area: area, url: url, audio: Prefs.systemAudio)
             session.done = { [weak self, weak session] result in
                 guard let self else { return }
-                let cut = session?.interrupted == true
+                let cut = session?.interrupted == true, valid = session?.ticket?.valid != false
                 self.recorder = nil
                 switch result {
                 case .success(let file):
-                    let board = clipboard
-                    board.prepareForNewContents(with: .currentHostOnly)
-                    board.writeObjects([file as NSURL])
-                    self.notify(cut ? L("录屏中途出错，已保留并复制前面的部分", "Recording was cut short. The first part is saved and copied.")
-                                : L("录屏已保存并复制，可直接粘贴发送", "Recording saved and copied, ready to paste"))
+                    if valid && copyFiles([file]) {
+                        self.notify(cut ? L("录屏中途出错，已保留并复制前面的部分", "Recording was cut short. The first part is saved and copied.")
+                                    : L("录屏已保存并复制，可直接粘贴发送", "Recording saved and copied, ready to paste"))
+                    } else {
+                        let reason = valid ? L("无法写入剪贴板", "Couldn't write to the clipboard")
+                            : L("剪贴板里已有更新的内容，没有覆盖", "Kept the newer clipboard contents")
+                        self.notify((cut ? L("录屏中途出错，前面的部分已存入截图库", "Recording was cut short. The first part is in the library")
+                                     : L("录屏已存入截图库", "Recording saved to the library")) + " · " + reason)
+                    }
                     self.library?.reload()
                 case .failure(let error): self.notify(error.localizedDescription)
                 }

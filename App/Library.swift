@@ -152,13 +152,13 @@ private final class Card: NSView {
 private final class Cell: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("shot")
     private let card = Card()
-    var represented: URL?
+    var represented: Store.Item?
 
     override func loadView() { view = card; card.frame = NSRect(x: 0, y: 0, width: 190, height: 152) }
     override var isSelected: Bool { didSet { card.selected = isSelected; card.needsDisplay = true } }
 
     func show(_ item: Store.Item, _ image: NSImage?) {
-        represented = item.url
+        represented = item
         card.picture = image
         card.name = item.name
         let ext = item.url.pathExtension.lowercased()
@@ -206,7 +206,7 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     private let languages = LanguageSwitch()
     private(set) var filter = 0
     private(set) var showingSettings = false
-    private let cache = NSCache<NSURL, NSImage>()
+    private let cache = NSCache<NSString, NSImage>()
     private let loader = OperationQueue()
     var closed: (() -> Void)?
     var edit: ((URL) -> Void)?
@@ -389,7 +389,7 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         let next = all.filter { item in
             (filter == 0 || item.kind.rawValue == filter) && words.allSatisfy { item.name.lowercased().contains($0) }
         }
-        if next.map(\.url) != shown.map(\.url) || next.isEmpty {
+        if next != shown || next.isEmpty {
             shown = next
             grid.reloadData()
         }
@@ -431,14 +431,14 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
                         itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let cell = collectionView.makeItem(withIdentifier: Cell.id, for: indexPath) as! Cell
         let item = shown[indexPath.item]
-        let cached = cache.object(forKey: item.url as NSURL)
+        let key = (item.version + " " + item.url.path) as NSString, cached = cache.object(forKey: key)
         cell.show(item, cached)
         if cached == nil {
             loader.addOperation { [weak self, weak cell] in
                 guard let image = Store.thumbnail(item) else { return }
                 OperationQueue.main.addOperation {
-                    self?.cache.setObject(image, forKey: item.url as NSURL)
-                    if cell?.represented == item.url { cell?.update(image) }
+                    self?.cache.setObject(image, forKey: key)
+                    if cell?.represented == item { cell?.update(image) }
                 }
             }
         }
@@ -446,7 +446,10 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     }
     func collectionView(_ collectionView: NSCollectionView,
                         pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
-        shown[indexPath.item].url as NSURL
+        let item = shown[indexPath.item]
+        if Store.unchanged(item) { return item.url as NSURL }
+        DispatchQueue.main.async { [weak self] in self?.reload() }
+        return nil
     }
 
     private var chosen: [Store.Item] {
@@ -477,15 +480,16 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     @objc private func copySelected() {
         let items = chosen
         guard !items.isEmpty else { return }
-        let board = clipboard
-        board.prepareForNewContents(with: .currentHostOnly)
-        if items.count == 1, items[0].url.pathExtension.lowercased() == "png",
-           let data = try? Data(contentsOf: items[0].url) {
-            board.setData(data, forType: .png)
-        } else {
-            board.writeObjects(items.map { $0.url as NSURL })
+        let single = items.count == 1 && items[0].url.pathExtension.lowercased() == "png"
+        let data = single ? try? Data(contentsOf: items[0].url) : nil
+        // 预览是复制前的最后一眼：文件被换过或删掉，就刷新出来让人重新看过再复制。
+        guard items.allSatisfy(Store.unchanged) else {
+            reload()
+            notify?(L("文件有变化，已刷新，请确认后再复制", "The files changed. Check the refreshed previews, then copy again."))
+            return
         }
-        notify?(L("已复制 \(items.count) 项", "Copied: \(items.count)"))
+        let copied = data.map { copyLocal($0, type: .png) } ?? copyFiles(items.map(\.url))
+        notify?(copied ? L("已复制 \(items.count) 项", "Copied: \(items.count)") : L("无法写入剪贴板", "Couldn't write to the clipboard"))
     }
     @objc private func pinSelected() {
         for item in chosen where item.kind != .video { pin?(item.url) }

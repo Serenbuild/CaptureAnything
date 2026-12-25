@@ -8,8 +8,8 @@
 typedef struct SAStitch SAStitch;
 SAStitch *sa_new(int width, int height);
 int sa_height(const SAStitch *s);
-/* Positive = appended rows; 0 = unchanged; -1 = uncertain; -2 = size cap;
-   -3 = reverse; -4 = invalid buffer/allocation. */
+/* Positive = appended rows; 0 = no movement found; -1 = uncertain; -2 = size cap;
+   -3 = reverse; -4 = invalid buffer; -5 = out of memory. */
 int sa_push(SAStitch *s, const uint8_t *bytes, size_t count);
 /* Transfers ownership to the caller. Dispose of the session after taking. */
 uint8_t *sa_take(SAStitch *s);

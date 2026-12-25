@@ -615,7 +615,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
     }
     @discardableResult
     func deleteSelected() -> Bool {
-        guard let index = selected, marks.indices.contains(index) else { return false }
+        guard !locked, !reviewing, let index = selected, marks.indices.contains(index) else { return false }
         past.append(marks); future.removeAll()
         marks.remove(at: index)
         selected = nil
