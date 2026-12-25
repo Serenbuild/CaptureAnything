@@ -134,7 +134,7 @@ final class Practice: NSView {
         case .scroll: missing = session == nil ? L("先点工具条上的「长图」", "Click Scroll on the toolbar")
             : L("先在框里往下滚一段，再点「完成」", "Scroll down inside the frame, then click Done")
         }
-        note = missing + L("；不想练就点「跳过这步」。", ", or choose Skip Step.")
+        note = missing + L("；不想试就点「跳过这步」。", ", or choose Skip Step.")
         if overlay?.canvas?.field == nil { window?.makeFirstResponder(overlay ?? self) }   // 键盘还给截图界面
         changed?()
     }
@@ -282,17 +282,17 @@ final class Practice: NSView {
         case .scroll where step == .scroll: startScrolling(); return
         case nil where overlay?.pickedText.isEmpty == false:
             overlay?.dropPicked()
-            handled = L("真正截图时，这样会关掉界面，划出的文字留在剪贴板。这里先接着练。", "In a real capture this closes the screen and keeps the text on the clipboard. Let's go on here.")
+            handled = L("真正截图时，这样会关掉界面，划出的文字留在剪贴板。这里先接着试。", "In a real capture this closes the screen and keeps the text on the clipboard. Let's go on here.")
         case nil:
             stop()
-            note = !color.isEmpty ? L("按 C 复制的是指针下的颜色：\(color)。再呼出来就能接着练。", "C copies the color under the pointer: \(color). Start again to go on.")
-                : L("这样就放弃了这次截图。再呼出来就能接着练。", "That discards the capture. Bring it back to go on.")
+            note = !color.isEmpty ? L("按 C 复制的是指针下的颜色：\(color)。再呼出来就能接着试。", "C copies the color under the pointer: \(color). Start again to go on.")
+                : L("这样就放弃了这次截图。再呼出来就能接着试。", "That discards the capture. Bring it back to go on.")
             color = ""
             if step == .scroll { go(.scroll) } else { refresh() }
             return
-        case .copy: handled = L("这样会直接完成并复制整张图。先不结束，接着练这一步。", "That would copy the image and finish. Let's stay on this step first.")
+        case .copy: handled = L("这样会直接完成并复制整张图。先不结束，接着试这一步。", "That would copy the image and finish. Let's stay on this step first.")
         case .ocr: handled = L("「取字」会打开一个窗口，改好文字再复制。真正截图时再试。", "Text opens a window where you can edit before copying. Try it in a real capture.")
-        case .scroll: handled = L("「长图」等一下就练到。", "Scroll is coming up shortly.")
+        case .scroll: handled = L("「长图」等一下就能试到。", "Scroll is coming up shortly.")
         case .record: handled = L("「录屏」会录下框住的范围，点停止就存成 MP4。真正截图时再试。", "Record saves the framed area as MP4 when you stop. Try it in a real capture.")
         case .pin: handled = L("「钉住」会把图贴在屏幕最上层，方便对照。真正截图时再试。", "Pin keeps the image on top of other windows. Try it in a real capture.")
         case .save: handled = L("「另存为」可以选文件夹。真正截图时再试。", "Save lets you choose a folder. Try it in a real capture.")

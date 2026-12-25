@@ -396,7 +396,7 @@ final class Welcome: NSObject, NSWindowDelegate {
         again.title = L("再看一遍", "Start Over")
         again.isHidden = !last || asking
         back.isHidden = page == 0
-        skipper.title = last ? L("动手练一遍", "Practice") : practicing ? L("结束练习", "End Practice") : L("跳过引导", "Skip Guide")
+        skipper.title = last ? L("我来试试", "Let Me Try") : practicing ? L("先到这儿", "Done for Now") : L("跳过引导", "Skip Guide")
         var right: CGFloat = 830
         for button in [next, back, again] where !button.isHidden {
             button.frame = NSRect(x: right - button.snug, y: 12, width: button.snug, height: 32)
