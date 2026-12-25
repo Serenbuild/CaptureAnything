@@ -2,7 +2,7 @@ import AppKit
 
 enum Outcome {
     case copy(CGImage), save(CGImage), pin(CGImage), ocr(CGImage)
-    case scroll(CGRect, CGImage), record(CGRect)
+    case scroll(CGRect), record(CGRect)
 }
 
 /// 覆盖层用非激活面板：拿得到键盘，又不抢走当前应用的焦点。
@@ -57,6 +57,8 @@ final class OverlayView: NSView {
     private var beforeClick: Canvas.Moment?
     private var clickedMark = false
     private var readJob: DispatchWorkItem?
+    /// 已经提醒过「标注带不过去」的操作，以及当时的标注版本。
+    private var warned: (action: ToolbarAction, revision: Int)?
     private var recognizing = false
     /// 一次只认一张，反复挪选区时不会叠着占内存。
     private static let readQueue = DispatchQueue(label: "com.serenbuild.CaptureAnything.livetext", qos: .userInitiated)
@@ -276,6 +278,7 @@ final class OverlayView: NSView {
         toolbar?.removeFromSuperview(); toolbar = nil
         selection = nil
         busy = false
+        warned = nil
         forgetText()
         start = nil; grab = nil
         window?.makeFirstResponder(self)
@@ -341,11 +344,16 @@ final class OverlayView: NSView {
             default: done?(.ocr(result))
             }
             return
-        case .scroll:
-            guard !canvas.reviewing, let part = crop(selection) else { return }
-            done?(.scroll(selection, detached(part))); return
-        case .record:
-            if !canvas.reviewing { done?(.record(selection)) }
+        case .scroll, .record:
+            guard !canvas.reviewing else { return }
+            canvas.finishText()
+            // 长图和录屏取的是实时画面，画好的标注和遮挡带不过去。先说清楚，再点一次才继续。
+            if !canvas.marks.isEmpty && (warned?.action != action || warned?.revision != canvas.revision) {
+                warned = (action, canvas.revision)
+                status = L("长图和录屏不会带上标注和遮挡 · 再点一次继续", "Marks and masks won't carry over · Click again to go on")
+                break
+            }
+            done?(action == .scroll ? .scroll(selection) : .record(selection))
             return
         case .close: return
         }

@@ -256,13 +256,23 @@ func checkUpdater() throws {
     try shell("/usr/bin/hdiutil", ["create", "-quiet", "-srcfolder", stage.path, "-format", "UDZO", dmg.path])
     let digest = SHA256.hash(data: try Data(contentsOf: dmg)).map { String(format: "%02x", $0) }.joined()
 
-    func feed(_ digest: String) throws -> URL {
+    // 签名用临时密钥；发布用的私钥不在这里。
+    let author = Curve25519.Signing.PrivateKey(), stranger = Curve25519.Signing.PrivateKey()
+    let key = author.publicKey.rawRepresentation.base64EncodedString()
+    func signed(_ who: Curve25519.Signing.PrivateKey) throws -> URL {
+        let url = root.appendingPathComponent("\(UUID().uuidString).sig")
+        try Data((who.signature(for: Data(contentsOf: dmg)).base64EncodedString() + "\n").utf8).write(to: url)
+        return url
+    }
+    func feed(_ digest: String, _ proof: URL?) throws -> URL {
+        let sig: [[String: Any]] = proof.map {
+            [["name": "x" + Updater.suffix + ".sig", "browser_download_url": $0.absoluteString]] } ?? []
         let json: [String: Any] = ["tag_name": "v9.9.9", "body": "notes", "html_url": "https://example.invalid/r",
             // 另一种芯片的包排在前面，必须被忽略。
             "assets": [["name": "x" + (Updater.suffix == "-intel.dmg" ? "-apple-silicon.dmg" : "-intel.dmg"),
                         "browser_download_url": "https://example.invalid/wrong.dmg", "digest": "sha256:0"],
                        ["name": "x" + Updater.suffix, "browser_download_url": dmg.absoluteString,
-                        "digest": "sha256:" + digest]]]
+                        "digest": "sha256:" + digest]] + sig]
         let url = root.appendingPathComponent("\(UUID().uuidString).json")
         try JSONSerialization.data(withJSONObject: json).write(to: url)
         return url
@@ -276,17 +286,31 @@ func checkUpdater() throws {
         return result!
     }
     precondition(Updater.newer("0.10.0", than: "0.9.1") && !Updater.newer("0.3.0", than: "0.3.0"), "version order")
-    let good = try feed(digest), bad = try feed(String(repeating: "0", count: 64))
-    let found = try wait { try await Updater.check(from: good, installed: "0.3.0") }.get()!
+    let mine = try signed(author)
+    let good = try feed(digest, mine), bad = try feed(String(repeating: "0", count: 64), mine)
+    func check(_ feed: URL, _ installed: String = "0.3.0") throws -> Release? {
+        try wait { try await Updater.check(from: feed, installed: installed, trust: { _ in true }) }.get()
+    }
+    let found = try check(good)!
     precondition(found.version == "9.9.9" && found.sha256 == digest && found.asset == dmg, "asset for this chip")
-    let latest = try wait { try await Updater.check(from: good, installed: "9.9.9") }.get()
+    let latest = try check(good, "9.9.9")
     precondition(latest == nil, "up to date")
-    let tampered = try wait { try await Updater.check(from: bad, installed: "0.3.0") }.get()!
-    if case .success = wait({ try await Updater.download(tampered) }) { preconditionFailure("digest must match") }
+    if case .success = wait({ try await Updater.check(from: good, installed: "0.3.0") }) {
+        preconditionFailure("only official links are accepted")
+    }
+    let tampered = try check(bad)!
+    if case .success = wait({ try await Updater.download(tampered, key: key) }) { preconditionFailure("digest must match") }
+    // 校验值对得上、但不是作者签的，或者根本没签：都不能装。
+    let forged = try check(feed(digest, signed(stranger)))!, unsigned = try check(feed(digest, nil))!
+    for release in [forged, unsigned] {
+        if case .success = wait({ try await Updater.download(release, key: key) }) { preconditionFailure("signature must match") }
+    }
+    precondition(Updater.installable(found, key: key) && !Updater.installable(unsigned, key: key)
+                 && !Updater.installable(found, key: ""), "no automatic install without a signature and a key")
 
     let target = root.appendingPathComponent("Applications/CaptureAnything.app")
     try files.createDirectory(at: target.appendingPathComponent("Contents"), withIntermediateDirectories: true)
-    let file = try wait { try await Updater.download(found) }.get()
+    let file = try wait { try await Updater.download(found, key: key) }.get()
     defer { try? files.removeItem(at: file) }
     precondition((try? Updater.install(file, over: target, version: "9.9.8", installed: "0.3.0")) == nil,
                  "version must match the release")

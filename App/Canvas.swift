@@ -229,7 +229,9 @@ final class Canvas: NSView, NSTextFieldDelegate {
     var tool: Tool? = .rectangle { didSet { finishText() } }
     var ink: NSColor = .systemRed { didSet { restyleText() } }
     var thickness: CGFloat = 3 { didSet { if thickness != oldValue { restyleText() } } }
-    var marks = [Mark]()
+    var marks = [Mark]() { didSet { revision += 1 } }
+    /// 标注每变一次加一，用来判断有没有没保存的改动。
+    private(set) var revision = 0
     private var past = [[Mark]]()
     private var future = [[Mark]]()
     var draft: Mark?
@@ -535,7 +537,8 @@ final class Canvas: NSView, NSTextFieldDelegate {
         if tool == .text {
             beginText(m)
         } else if tool == .number {
-            m.label = String(1 + marks.filter { $0.tool == .number }.count)
+            // 接着最大的往下数，删掉中间的也不会重号。
+            m.label = String(1 + (marks.filter { $0.tool == .number }.compactMap { Int($0.label) }.max() ?? 0))
             commit(m)
             selected = marks.count - 1
         } else { draft = m }

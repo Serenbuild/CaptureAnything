@@ -58,6 +58,18 @@ final class Editor: NSObject, NSWindowDelegate {
     var output: ((Data) -> Void)?
     var pin: ((CGImage) -> Void)?
     var notice: String?
+    /// 底图本身在别处有一份（截图库里的文件）；false 表示关掉就没了。
+    var stored = false
+    /// 用户在关窗确认里选了留下。
+    var stayed: (() -> Void)?
+    /// 上次复制、保存或贴图时，以及上次存进截图库时的标注版本。
+    private var kept: Int?
+    private var archived: Int?
+    var unsaved: Bool {
+        if canvas.field?.stringValue.isEmpty == false { return true }
+        if stored && canvas.marks.isEmpty { return false }
+        return kept != canvas.revision
+    }
     var reading = false
     var fit: CGFloat = 1
 
@@ -78,7 +90,7 @@ final class Editor: NSObject, NSWindowDelegate {
             guard let self, NSApp.modalWindow == nil else { return false }
             // 正在输入标注文字时，回车和 Esc 交给输入框。
             if self.window.firstResponder is NSTextView { return false }
-            if event.keyCode == 53 { self.window.close(); return true }
+            if event.keyCode == 53 { self.window.performClose(nil); return true }
             if event.keyCode == 36 { self.copyImage(); return true }
             guard event.modifierFlags.contains(.command) else { return false }
             switch event.charactersIgnoringModifiers?.lowercased() {
@@ -86,7 +98,7 @@ final class Editor: NSObject, NSWindowDelegate {
             case "s": self.save()
             case "c": self.copyImage()
             case "t": self.ocr()
-            case "w": self.window.close()
+            case "w": self.window.performClose(nil)
             default: return false
             }
             return true
@@ -161,6 +173,32 @@ final class Editor: NSObject, NSWindowDelegate {
     }
     func show() { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
     func windowWillClose(_ notification: Notification) { done?(notice); done = nil }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard unsaved else { return true }
+        let alert = NSAlert()
+        alert.messageText = L("关闭前要保留这张图吗？", "Keep this image before closing?")
+        alert.informativeText = stored ? L("标注还没有复制或保存，关闭后会丢失。", "Your annotations haven't been copied or saved.")
+            : L("这张图还没有复制或保存，关闭后会丢失。", "This image hasn't been copied or saved.")
+        alert.addButton(withTitle: L("复制并关闭", "Copy and Close"))
+        alert.addButton(withTitle: L("放弃", "Discard"))
+        alert.addButton(withTitle: L("取消", "Cancel")).keyEquivalent = "\u{1b}"
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn: self.copyImage(); if self.window.isVisible { self.stayed?() }
+            case .alertSecondButtonReturn: self.window.close()
+            default: self.stayed?()
+            }
+        }
+        return false
+    }
+    /// 图片已经交到用户手里：记下来，并按设置存进截图库。同一版只存一次，没改过的原图不重复存。
+    private func keep(_ data: Data) {
+        kept = canvas.revision
+        guard archived != canvas.revision, !(stored && canvas.marks.isEmpty) else { return }
+        archived = canvas.revision
+        output?(data)
+    }
     func refresh() {
         let available = !reading && !canvas.reviewing
         copyButton.isEnabled = available
@@ -235,7 +273,7 @@ final class Editor: NSObject, NSWindowDelegate {
         do {
             let bytes = try png(canvas.export())
             guard copyLocal(bytes, type: .png) else { status.stringValue = L("无法写入剪贴板", "Couldn't write to the clipboard"); return }
-            output?(bytes)
+            keep(bytes)
             notice = L("图片已复制", "Image copied")
             window.close()
         } catch { status.stringValue = error.localizedDescription }
@@ -253,6 +291,7 @@ final class Editor: NSObject, NSWindowDelegate {
                 let data = try png(self.canvas.export())
                 try data.write(to: url, options: .atomic)
                 copyLocal(data, type: .png)
+                self.keep(data)
                 self.status.stringValue = L("已保存 PNG 并复制", "PNG saved and copied")
             } catch { NSAlert(error: error).beginSheetModal(for: self.window) }
         }
@@ -261,7 +300,9 @@ final class Editor: NSObject, NSWindowDelegate {
         guard !reading, !canvas.reviewing else { NSSound.beep(); return }
         do {
             let frame = try canvas.export()
-            copyLocal(try png(frame), type: .png)
+            let data = try png(frame)
+            copyLocal(data, type: .png)
+            keep(data)
             pin?(frame)
         } catch { status.stringValue = error.localizedDescription }
     }

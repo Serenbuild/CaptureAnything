@@ -7,17 +7,17 @@ enum Language {
     /// 自检固定语言用，不写进设置。
     static var forced: Bool?
     static let changed = Notification.Name("CaptureAnythingLanguageChanged")
-    static let notice = Notification.Name("com.serenbuild.CaptureAnything.language")
+    static let notice = Notification.Name(CA_NOTE_LANGUAGE)
 
     static var chinese: Bool {
         get {
-            forced ?? store.object(forKey: "chinese") as? Bool
+            forced ?? store.object(forKey: CA_KEY_CHINESE) as? Bool
                 ?? (Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
         }
         set {
             if forced != nil { forced = newValue }
             else {
-                store.set(newValue, forKey: "chinese")
+                store.set(newValue, forKey: CA_KEY_CHINESE)
                 DistributedNotificationCenter.default().postNotificationName(notice, object: nil, userInfo: nil,
                                                                              deliverImmediately: true)
             }

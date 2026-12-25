@@ -18,9 +18,9 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 # 发布版不带自检代码；测试版用同样的编译参数另编一份。
 SOURCES=()
 for f in App/*.swift; do
-    case "$f" in App/SelfTest.swift|App/WindowCheck.swift) ;; *) SOURCES+=("$f") ;; esac
+    case "$f" in App/SelfTest.swift|App/WindowCheck.swift|App/RegressionCheck.swift) ;; *) SOURCES+=("$f") ;; esac
 done
-SWIFT_FLAGS=(-swift-version 5 -Osize -whole-module-optimization -import-objc-header Core/Stitch.h
+SWIFT_FLAGS=(-swift-version 5 -Osize -whole-module-optimization -import-objc-header Core/Bridge.h
              -Xlinker -dead_strip -Xfrontend -disable-reflection-metadata)
 
 STAGE=""
@@ -42,15 +42,19 @@ for ARCH in "${ARCHS[@]}"; do
 
     xcrun clang -target "$TARGET" -std=c11 -Os -Wall -Wextra -Werror -c Core/Stitch.c -o "$OUT/Stitch.o"
     xcrun clang -target "$TARGET" -fobjc-arc -Os -Wall -Wextra -Werror -Wno-unused-parameter \
-      -Wno-four-char-constants Agent/agent.m -framework AppKit -framework Carbon -o "$AGENT"
+      -Wno-four-char-constants -ICore Agent/agent.m -framework AppKit -framework Carbon -o "$AGENT"
     xcrun swiftc "${SWIFT_FLAGS[@]}" -target "$TARGET" "${SOURCES[@]}" "$OUT/Stitch.o" -o "$BIN"
     strip -x "$AGENT" "$BIN"
     cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
     cp App/Info.plist "$APP/Contents/Info.plist"
     plutil -lint "$APP/Contents/Info.plist"
-    codesign --force --sign - --identifier com.serenbuild.CaptureAnything.worker "$BIN"
-    codesign --force --sign - --identifier com.serenbuild.CaptureAnything "$APP"
+    # hardened runtime 挡住 DYLD_INSERT_LIBRARIES，别的程序不能借本应用的录屏和辅助功能权限。
+    codesign --force --options runtime --sign - --identifier com.serenbuild.CaptureAnything.worker "$BIN"
+    codesign --force --options runtime --sign - --identifier com.serenbuild.CaptureAnything "$APP"
     codesign --verify --strict --verbose=2 "$APP"
+    for f in "$AGENT" "$BIN"; do
+        codesign -d --verbose=2 "$f" 2>&1 | grep 'flags=.*runtime' >/dev/null || { echo "$f 没有启用 hardened runtime"; exit 1; }
+    done
     test "$(lipo -archs "$BIN")" = "$ARCH"
     test "$(lipo -archs "$AGENT")" = "$ARCH"
 
@@ -65,8 +69,8 @@ for ARCH in "${ARCHS[@]}"; do
         xcrun swiftc "${SWIFT_FLAGS[@]}" -D SELF_TEST -target "$TARGET" App/*.swift "$OUT/Stitch.o" \
           -o "$TEST/Contents/MacOS/CaptureWorker"
         # x86_64 链接器不会自动签名，得先签里面的可执行文件。
-        codesign --force --sign - "$TEST/Contents/MacOS/CaptureWorker"
-        codesign --force --sign - "$TEST"
+        codesign --force --options runtime --sign - "$TEST/Contents/MacOS/CaptureWorker"
+        codesign --force --options runtime --sign - "$TEST"
         # 自检中途退出时退出码可能仍是 0，所以要看到结束标记才算通过。
         "$TEST/Contents/MacOS/CaptureWorker" --self-test | tee "$OUT/self-test.log"
         grep -qx 'SELF-TEST COMPLETE' "$OUT/self-test.log"

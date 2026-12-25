@@ -1,7 +1,7 @@
 # CaptureAnything
 
 [![macOS build](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml/badge.svg?branch=main)](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml)
-[![Preview v0.7.1](https://img.shields.io/badge/preview-v0.8.0-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
+[![Preview v0.8.0](https://img.shields.io/badge/preview-v0.8.0-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-30383c?style=flat&logo=apple&logoColor=white)
 ![Apple Silicon | Intel](https://img.shields.io/badge/arch-Apple_Silicon_%7C_Intel-456a76?style=flat)
@@ -43,15 +43,17 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 | ⌥⌘E | 全局：打开截图库 |
 | ⌥⌘O | 仅框选界面里：对选区取字（工具条的「取字」按钮和按键 O 同样可用） |
 
-三个都可以在「设置」页里修改或停用（按 Delete）。组合键至少带 ⌘、⌥ 或 ⌃，F1–F20 可以单独使用。系统自带的快捷键要先在系统设置里关闭才能录到。
+三个都可以在「设置」页里修改或停用（按 Delete）。组合键至少带 ⌘、⌥ 或 ⌃，F1–F20 可以单独使用。系统自带的快捷键要先在系统设置里关闭才能录到。被系统占用、或被其他应用独占的组合会在设置页标出来；其他重复系统没有办法查到。
 
 ## 版本与更新
 
-菜单栏「关于 CaptureAnything」显示版本号，可手动检查更新。默认每天自动检查一次（可关闭），发现新版本只在菜单里多一行「更新到 x.y.z…」，不弹窗。安装前按 GitHub 提供的 SHA-256 校验安装包，旧版本移到废纸篓。
+菜单栏「关于 CaptureAnything」显示版本号，可手动检查更新。默认每天自动检查一次（可关闭），发现新版本只在菜单里多一行「更新到 x.y.z…」，不弹窗。安装前核对两样：GitHub 提供的 SHA-256，以及作者的 Ed25519 签名（公钥内置在应用里）。缺一样就不自动安装，改为打开下载页。旧版本移到废纸篓。
 
 更新读取本仓库的 GitHub Releases。安装包目前是临时签名，更新后系统会要求重新授权屏幕录制。
 
-发布新版本：改 `App/Info.plist` 里的版本号和两份 README 顶部的版本徽标，提交后打同名 tag（如 `v0.8.0`）并推送，`release.yml` 会构建并创建 Release。
+发布新版本：改 `App/Info.plist` 里的版本号和两份 README 顶部的版本徽标，提交后打同名 tag（如 `v0.8.0`）并推送，`release.yml` 会构建并创建草稿 Release。然后在自己的 Mac 上运行 `bash Scripts/publish.sh v0.8.0`：用私钥给两个 DMG 签名、上传签名并正式发布。
+
+首次发布前先运行一次 `swift Scripts/updatekey.swift init`：私钥存在 `~/.captureanything-update-key`（请备份，不要提交，也不要放进 CI），公钥写进 `App/UpdateKey.swift`，需要提交。
 
 ## 框选
 
@@ -83,7 +85,7 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 **长图**：框好要滚动的区域后点「长图」。可以自己用滚轮或触控板向下滚，也可以点「自动滚动」（需要辅助功能权限），页面会匀速平滑地往下走。想停随时停：按 Esc 或空格、点一下、自己滚一下或把指针移开都行，点「继续」接着滚。到底部自己停下，点「完成」复制整张图。
 
-吸顶导航和固定的底栏只保留一次。固定侧栏在长图里可能重复出现，只框正文区域可以避免。框住实际滚动的内容区，避开滚动条；手动滚动时慢一些，每次保留半屏以上重叠，看到未拼接提示时滚回上一次位置。目前只支持纵向向下。高度上限 80000 像素；接近上限的宽图生成时会临时占用约 1.2 GB 内存，有些应用可能粘贴不了这么大的图片，可以从截图库里取文件。
+吸顶导航和固定的底栏只保留一次。固定侧栏在长图里可能重复出现，只框正文区域可以避免。框住实际滚动的内容区，避开滚动条；手动滚动时慢一些，每次保留半屏以上重叠，看到未拼接提示时滚回上一次位置。长图和录屏取的是实时画面，已经画好的标注和遮挡不会带过去，应用会先提醒，再点一次才继续。点「编辑」时，如果开着自动保存，会先把原图存进截图库再打开编辑器。目前只支持纵向向下。高度上限 80000 像素；接近上限的宽图生成时会临时占用约 1.2 GB 内存，有些应用可能粘贴不了这么大的图片，可以从截图库里取文件。
 
 **改标注**：画完的标注带控制点，拖标注本身移动，拖圆点改大小（文字和序号拖四角是放大缩小），Delete 删除，双击文字改内容。选「移动选区」箭头时也能拖标注。文字带反色底：红、蓝、黑字配白底，橙、绿、白字配深底。
 
@@ -101,12 +103,12 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 ## 录屏
 
-录制选定区域为 H.264 MP4（30 帧/秒），结束后文件已在剪贴板，可直接粘贴发送。系统声音默认关闭，可在设置里打开。暂不支持麦克风。GIF 从截图库导出，限 60 秒以内。
+录制选定区域为 H.264 MP4（30 帧/秒），结束后文件已在剪贴板，可直接粘贴发送。系统声音默认关闭，可在设置里打开。暂不支持麦克风。GIF 从截图库导出，限 60 秒以内。录制中每两秒落一次盘，磁盘写满或意外退出时，之前的部分仍能播放。
 
 ## 先遮挡，再分享
 
 - 要隐藏账号、证件、密码，请用实色遮挡。马赛克只是降低分辨率。
-- 自动打码（M）覆盖大陆手机号、部分身份证号、长号码、邮箱、IPv4 和带标签的字段；点框可排除，回车确认。它不能保证找全，照片、人脸、二维码、签名请手动处理。
+- 自动打码（M）覆盖大陆手机号、部分身份证号、长号码、邮箱、IPv4 和带标签的字段（表单里内容离字段名较远也算）；点框可排除，回车确认。它不能保证找全，照片、人脸、二维码、签名请手动处理。
 - 取字读的是当前画面连同你加的标注，已遮挡的内容不会被读出来；它不会自动打码。
 - 剪贴板使用 currentHostOnly。剪贴板管理器等本机程序仍可能记录内容。`~/Pictures` 若开启了云同步，截图会跟着同步。
 

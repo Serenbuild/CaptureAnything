@@ -6,6 +6,8 @@ struct Release {
     let notes: String
     let asset: URL
     let sha256: String?
+    /// 安装包的 Ed25519 签名文件。
+    let signature: URL?
     let page: URL
 }
 
@@ -24,8 +26,8 @@ enum UpdateError: LocalizedError {
 /// 应用里唯一的联网功能：读 GitHub 的发布信息，下载新版安装包。请求里不带任何使用数据。
 enum Updater {
     static let feed = URL(string: "https://api.github.com/repos/Serenbuild/CaptureAnything/releases/latest")!
-    static let identifier = "com.serenbuild.CaptureAnything"
-    static let availableNotice = Notification.Name("com.serenbuild.CaptureAnything.update")
+    static let identifier = CA_IDENTIFIER
+    static let availableNotice = Notification.Name(CA_NOTE_UPDATE)
     /// 每个发布版本带两个安装包，按文件名后缀区分芯片。
 #if arch(arm64)
     static let suffix = "-apple-silicon.dmg"
@@ -39,22 +41,32 @@ enum Updater {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
     static var automatic: Bool {
-        get { UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "autoUpdate") }
+        get { UserDefaults.standard.object(forKey: CA_KEY_AUTO_UPDATE) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: CA_KEY_AUTO_UPDATE) }
     }
 
     static func newer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
 
-    static func parse(_ data: Data) -> Release? {
+    /// 只认本仓库在 GitHub 上的 https 链接，其他地址一律当作没有发布信息。
+    static func official(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "github.com" && !url.pathComponents.contains("..") &&
+        url.path.lowercased().hasPrefix("/serenbuild/captureanything/")
+    }
+
+    static func parse(_ data: Data, trust: (URL) -> Bool = official) -> Release? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String,
-              let page = (json["html_url"] as? String).flatMap(URL.init(string:)),
+              let page = (json["html_url"] as? String).flatMap(URL.init(string:)), trust(page),
               let assets = json["assets"] as? [[String: Any]],
               let dmg = assets.first(where: { ($0["name"] as? String)?.hasSuffix(suffix) == true }),
-              let url = (dmg["browser_download_url"] as? String).flatMap(URL.init(string:)) else { return nil }
+              let name = dmg["name"] as? String,
+              let url = (dmg["browser_download_url"] as? String).flatMap(URL.init(string:)), trust(url) else { return nil }
+        let proof = assets.first { $0["name"] as? String == name + ".sig" }
+            .flatMap { $0["browser_download_url"] as? String }.flatMap(URL.init(string:))
         let digest = (dmg["digest"] as? String).flatMap { $0.hasPrefix("sha256:") ? String($0.dropFirst(7)) : nil }
         return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag,
-                       notes: json["body"] as? String ?? "", asset: url, sha256: digest, page: page)
+                       notes: json["body"] as? String ?? "", asset: url, sha256: digest,
+                       signature: proof.flatMap { trust($0) ? $0 : nil }, page: page)
     }
 
     private static func session() -> URLSession {
@@ -65,24 +77,43 @@ enum Updater {
     }
 
     /// 有更新返回版本信息，已是最新返回 nil。
-    static func check(from url: URL = feed, installed: String = current) async throws -> Release? {
+    static func check(from url: URL = feed, installed: String = current,
+                      trust: (URL) -> Bool = official) async throws -> Release? {
         let session = session()
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(from: url)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw UpdateError.unavailable }
-        guard let release = parse(data) else { throw UpdateError.unavailable }
+        guard let release = parse(data, trust: trust) else { throw UpdateError.unavailable }
         return newer(release.version, than: installed) ? release : nil
     }
 
-    /// 下载并按 GitHub 给出的 SHA-256 校验；没有校验值就拒绝自动安装。
-    static func download(_ release: Release) async throws -> URL {
-        guard let expected = release.sha256 else { throw UpdateError.digest }
+    private static func verifier(_ key: String) -> Curve25519.Signing.PublicKey? {
+        Data(base64Encoded: key).flatMap { try? Curve25519.Signing.PublicKey(rawRepresentation: $0) }
+    }
+
+    /// 校验值、签名和内置公钥都齐了才能自动安装，否则交给浏览器。
+    static func installable(_ release: Release, key: String = updatePublicKey) -> Bool {
+        release.sha256 != nil && release.signature != nil && verifier(key) != nil
+    }
+
+    /// 下载并核对两样东西：GitHub 给出的 SHA-256 说明没下坏；签名说明确实是作者发布的。
+    /// 前者和安装包来自同一处，发布账号失守时会一起被换掉，所以不能只靠它。
+    static func download(_ release: Release, key: String = updatePublicKey) async throws -> URL {
+        guard let expected = release.sha256, let proof = release.signature, let verifier = verifier(key)
+        else { throw UpdateError.digest }
         let session = session()
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(from: release.asset)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw UpdateError.unavailable }
+        func fetch(_ url: URL) async throws -> Data {
+            let (data, response) = try await session.data(from: url)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw UpdateError.unavailable }
+            return data
+        }
+        let data = try await fetch(release.asset)
         let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard actual == expected.lowercased() else { throw UpdateError.digest }
+        let text = String(decoding: try await fetch(proof), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let signature = Data(base64Encoded: text), verifier.isValidSignature(signature, for: data)
+        else { throw UpdateError.digest }
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("CaptureAnything-\(UUID().uuidString).dmg")
         try data.write(to: file)
@@ -145,11 +176,16 @@ enum Updater {
         }
     }
 
-    /// 等本进程退出后重新打开应用。
-    static func relaunch(_ target: URL) {
+    /// 等旧的常驻进程退出（最多 10 秒）后打开新版本。本进程可能还在收尾，
+    /// 所以用 -n 新开一个，否则系统只会把旧进程叫到前面。
+    static func relaunch(_ target: URL, after agent: pid_t?) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "sleep 1.5; /usr/bin/open \"$0\"", target.path]
+        process.arguments = ["-c", """
+            n=0
+            while [ -n "$1" ] && kill -0 "$1" 2>/dev/null && [ $n -lt 50 ]; do sleep 0.2; n=$((n+1)); done
+            exec /usr/bin/open -n "$0"
+            """, target.path, agent.map(String.init) ?? ""]
         try? process.run()
     }
 }

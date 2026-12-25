@@ -145,8 +145,8 @@ enum Illustration {
 final class Welcome: NSObject, NSWindowDelegate {
     static var store = UserDefaults.standard
     static var done: Bool {
-        get { store.bool(forKey: "onboardingDone") }
-        set { store.set(newValue, forKey: "onboardingDone") }
+        get { store.bool(forKey: CA_KEY_ONBOARDED) }
+        set { store.set(newValue, forKey: CA_KEY_ONBOARDED) }
     }
     static let permissionPage = 1
     static let pageCount = 5

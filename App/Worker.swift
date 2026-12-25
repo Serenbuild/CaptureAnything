@@ -19,7 +19,11 @@ final class App: NSObject, NSApplicationDelegate {
     private var stalePermission = false
     private var toast: NSPanel?
     private var starting = false
-    private var tasks = 0
+    let activity = Activity()
+    /// 正在等文件写完再退出。
+    private var quitting = false
+    /// 退出途中停在没保存的编辑器上；处理完接着做这件事。
+    private var leaving: (() -> Void)?
     private var idle: Timer?
     private var previous: NSRunningApplication?
     private var input: DispatchSourceRead?
@@ -29,6 +33,11 @@ final class App: NSObject, NSApplicationDelegate {
     var exitsWhenIdle = true
     /// 空闲多少秒后退出。停留几秒让连续截图不用重新启动。
     private let linger: TimeInterval = 8
+
+    override init() {
+        super.init()
+        activity.changed = { [weak self] in self?.settle() }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
@@ -89,8 +98,8 @@ final class App: NSObject, NSApplicationDelegate {
         return handled
     }
 
-    private var active: Bool {
-        starting || tasks > 0 || !overlays.isEmpty || scrolling != nil || recorder != nil ||
+    var active: Bool {
+        starting || activity.running > 0 || !overlays.isEmpty || scrolling != nil || recorder != nil ||
         !editors.isEmpty || !pins.isEmpty || library != nil || about != nil ||
         welcome != nil || permissionGuide != nil || textResult != nil
     }
@@ -98,18 +107,22 @@ final class App: NSObject, NSApplicationDelegate {
     private func settle() {
         idle?.invalidate()
         idle = nil
+        if quitting {
+            if recorder == nil && activity.saving == 0 { quitNow() }
+            return
+        }
         guard exitsWhenIdle, !active else { return }
         idle = Timer.scheduledTimer(withTimeInterval: fromAgent ? linger : 2.2, repeats: false) { [weak self] _ in
             guard let self, !self.active else { return }
             // 退出前再读一次管道，避免丢掉刚按下的快捷键。
             if self.fromAgent && self.drain() { return }
-            NSApp.terminate(nil)
+            App.leave()
         }
     }
 
     func handle(_ command: String) {
         defer { settle() }
-        if command == "quit" { NSApp.terminate(nil); return }
+        if command == "quit" { App.leave(); return }
         switch command {
         case "library": showLibrary(); return
         case "about": showAbout(); return
@@ -168,7 +181,7 @@ final class App: NSObject, NSApplicationDelegate {
                 if self.stalePermission {
                     // 授权刚生效，换一个新进程就好。
                     self.notify(L("授权已生效，请再按一次快捷键", "Permission granted. Press the shortcut again."))
-                    DispatchQueue.main.asyncAfter(deadline: .now()+1.9) { NSApp.terminate(nil) }
+                    DispatchQueue.main.asyncAfter(deadline: .now()+1.9) { App.leave() }
                 } else { self.notify(error.localizedDescription) }
             }
         }
@@ -240,7 +253,7 @@ final class App: NSObject, NSApplicationDelegate {
             pin(image, CGRect(x: screen.frame.minX+area.minX, y: screen.frame.maxY-area.maxY,
                               width: area.width, height: area.height))
         case .ocr(let image): readText(image)
-        case .scroll(let area, _): startScrolling(screen, area, app: name)
+        case .scroll(let area): startScrolling(screen, area, app: name)
         case .record(let area): startRecording(screen, area, app: name)
         }
     }
@@ -255,7 +268,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 复制到剪贴板并按设置存进截图库，不弹任何窗口。
     private func deliver(_ image: CGImage, app: String, tag: String = "", then: (() -> Void)? = nil) {
-        tasks += 1
+        let end = activity.begin(saving: true)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> Data in try png(image) }
             DispatchQueue.main.async {
@@ -269,14 +282,31 @@ final class App: NSObject, NSApplicationDelegate {
                     }
                 case .failure(let error): self.notify(error.localizedDescription)
                 }
-                self.tasks -= 1
-                self.settle()
+                end()
+            }
+        }
+    }
+
+    /// 只存进截图库，不动剪贴板。没开自动保存或没存成时 stored 为 false。
+    private func archive(_ image: CGImage, app: String, tag: String, then: @escaping (_ stored: Bool) -> Void) {
+        guard Prefs.autoSave else { then(false); return }
+        let end = activity.begin(saving: true)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try Store.save(png(image), app: app, tag: tag) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success: self.library?.reload(); then(true)
+                case .failure(let error):
+                    self.notify(L("存入截图库失败：\(error.localizedDescription)", "Couldn't save to the library: \(error.localizedDescription)"))
+                    then(false)
+                }
+                end()
             }
         }
     }
 
     private func readText(_ image: CGImage) {
-        tasks += 1
+        let end = activity.begin()
         recognize(image) { result in
             switch result {
             case .success(let text):
@@ -290,8 +320,7 @@ final class App: NSObject, NSApplicationDelegate {
                 self.notify(error.localizedDescription)
                 if Prefs.textWindow && self.textResult == nil { self.restoreFocus() }
             }
-            self.tasks -= 1
-            self.settle()
+            end()
         }
     }
 
@@ -316,7 +345,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func saveAs(_ image: CGImage, app: String, then: (() -> Void)? = nil) {
-        tasks += 1
+        let end = activity.begin()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         let format = DateFormatter()
@@ -330,8 +359,7 @@ final class App: NSObject, NSApplicationDelegate {
                 catch { self.notify(error.localizedDescription) }
             }
             then?()
-            self.tasks -= 1
-            self.settle()
+            end()
         }
     }
 
@@ -375,7 +403,11 @@ final class App: NSObject, NSApplicationDelegate {
             self.scrolling = nil
             switch result {
             case .success(let final):
-                if edit { self.open(final, app: app, screen: screen) }
+                if edit {
+                    // 滚出来的长图没法重来一次：先存一份原图，再打开编辑器。
+                    let editor = self.open(final, app: app, screen: screen)
+                    self.archive(final, app: app, tag: L("长图", "Scrolling")) { [weak editor] in editor?.stored = $0 }
+                }
                 else {
                     // 几万像素的长图要压缩几秒，复制好了再说「已复制」。
                     if final.height > 15000 { self.notify(L("正在生成长图…", "Creating the long image…")) }
@@ -397,15 +429,17 @@ final class App: NSObject, NSApplicationDelegate {
         do {
             let url = try Store.destination(app: app, tag: L("录屏", "Recording"), ext: "mp4")
             let session = Recorder(screen: screen, area: area, url: url, audio: Prefs.systemAudio)
-            session.done = { [weak self] result in
+            session.done = { [weak self, weak session] result in
                 guard let self else { return }
+                let cut = session?.interrupted == true
                 self.recorder = nil
                 switch result {
                 case .success(let file):
                     let board = clipboard
                     board.prepareForNewContents(with: .currentHostOnly)
                     board.writeObjects([file as NSURL])
-                    self.notify(L("录屏已保存并复制，可直接粘贴发送", "Recording saved and copied, ready to paste"))
+                    self.notify(cut ? L("录屏中途出错，已保留并复制前面的部分", "Recording was cut short. The first part is saved and copied.")
+                                : L("录屏已保存并复制，可直接粘贴发送", "Recording saved and copied, ready to paste"))
                     self.library?.reload()
                 case .failure(let error): self.notify(error.localizedDescription)
                 }
@@ -418,13 +452,18 @@ final class App: NSObject, NSApplicationDelegate {
 
     // MARK: 窗口
 
-    private func open(_ image: CGImage, app: String, screen: NSScreen) {
+    @discardableResult
+    func open(_ image: CGImage, app: String, screen: NSScreen, stored: Bool = false) -> Editor {
         let controller = Editor(image, scale: screen.backingScaleFactor, screen: screen)
+        controller.stored = stored
         controller.done = { [weak self, weak controller] message in
-            self?.editors.removeAll { $0 === controller }
-            if let message { self?.notify(message) }
-            self?.settle()
+            guard let self else { return }
+            self.editors.removeAll { $0 === controller }
+            if let message { self.notify(message) }
+            self.settle()
+            if let next = self.leaving { self.leaving = nil; next() }
         }
+        controller.stayed = { [weak self] in self?.leaving = nil }
         controller.pin = { [weak self] in self?.pinCentered($0) }
         controller.output = { [weak self] data in
             guard Prefs.autoSave else { return }
@@ -434,6 +473,7 @@ final class App: NSObject, NSApplicationDelegate {
         editors.append(controller)
         controller.show()
         settle()
+        return controller
     }
 
     private func showLibrary() {
@@ -452,9 +492,10 @@ final class App: NSObject, NSApplicationDelegate {
                     self?.notify(L("无法打开这个文件", "Couldn't open this file"))
                     return
                 }
-                self?.open(image, app: "", screen: screen)
+                self?.open(image, app: "", screen: screen, stored: true)
             }
             window.notify = { [weak self] in self?.notify($0) }
+            window.begin = { [activity] in activity.begin(saving: true) }
             window.pin = { [weak self] url in
                 if let image = Store.load(url) { self?.pinCentered(image) }
                 else { self?.notify(L("无法打开这个文件", "Couldn't open this file")) }
@@ -510,9 +551,28 @@ final class App: NSObject, NSApplicationDelegate {
         settle()
     }
 
-    private func quitAll() {
-        if fromAgent { kill(getppid(), SIGTERM) }
-        NSApp.terminate(nil)
+    /// relaunch 是更新后要重新打开的应用。
+    private func quitAll(relaunch: URL? = nil) {
+        guard editorsSettled(then: { [weak self] in self?.quitAll(relaunch: relaunch) }) else { return }
+        let agent = fromAgent ? getppid() : nil
+        if let relaunch { Updater.relaunch(relaunch, after: agent) }
+        if let agent { kill(agent, SIGTERM) }
+        App.leave()
+    }
+
+    /// 退出一律走这里。等文件写完时，terminate 会在原地跑一个内层循环；如果它是从主队列的
+    /// 回调里调用的（管道命令、Task 都是），排在主队列里的收尾工作就永远轮不到，进程会卡住。
+    private static func leave() {
+        RunLoop.main.perform(inModes: [.common]) { NSApp.terminate(nil) }
+    }
+
+    /// 退出前先问没保存的编辑器。返回 false 表示要等用户决定，之后再执行 resume。
+    private func editorsSettled(then resume: @escaping () -> Void) -> Bool {
+        guard let editor = editors.first(where: \.unsaved) else { return true }
+        leaving = resume
+        editor.show()
+        if editor.window.attachedSheet == nil { editor.window.performClose(nil) }
+        return false
     }
 
     private func showAbout() {
@@ -522,13 +582,12 @@ final class App: NSObject, NSApplicationDelegate {
                 self?.about = nil
                 self?.windowsChanged()
             }
-            window.installed = { [weak self] target in
-                Updater.relaunch(target)
-                self?.quitAll()
-            }
+            window.installed = { [weak self] in self?.quitAll(relaunch: $0) }
+            window.begin = { [activity] in activity.begin(saving: true) }
+            window.notify = { [weak self] in self?.notify($0) }
             about = window
             // 从「更新到 x」点进来时直接给出安装按钮。
-            if let found = UserDefaults.standard.string(forKey: "availableVersion"),
+            if let found = UserDefaults.standard.string(forKey: CA_KEY_AVAILABLE_VERSION),
                Updater.newer(found, than: Updater.current) { window.check() }
         }
         windowsChanged()
@@ -537,13 +596,16 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// 每日自动检查：只记下版本号让菜单显示一行，不打断用户。
     private func checkQuietly() {
-        tasks += 1
-        UserDefaults.standard.set(Date(), forKey: "lastUpdateCheck")
+        let end = activity.begin()
         Task { @MainActor in
-            defer { self.tasks -= 1; self.settle() }
-            guard let result = try? await Updater.check() else { return }
-            UserDefaults.standard.set(result.version, forKey: "availableVersion")
-            Hotkeys.post(Updater.availableNotice)
+            defer { end() }
+            do {
+                let release = try await Updater.check()
+                UserDefaults.standard.set(Date(), forKey: CA_KEY_LAST_CHECK)
+                guard let release else { return }
+                UserDefaults.standard.set(release.version, forKey: CA_KEY_AVAILABLE_VERSION)
+                Hotkeys.post(Updater.availableNotice)
+            } catch {}   // 没连上网时不记时间，常驻进程下次轮到时会再试
         }
     }
 
@@ -553,10 +615,18 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let recorder else { return .terminateNow }
-        recorder.finish()
-        DispatchQueue.main.asyncAfter(deadline: .now()+1.5) { NSApp.reply(toApplicationShouldTerminate: true) }
+        guard editorsSettled(then: { App.leave() }) else { return .terminateCancel }
+        guard recorder != nil || activity.saving > 0 else { return .terminateNow }
+        // 等录屏、截图、GIF 写完再走；半分钟还没完就不再拖住关机。
+        quitting = true
+        recorder?.finish()
+        DispatchQueue.main.asyncAfter(deadline: .now()+30) { [weak self] in self?.quitNow() }
         return .terminateLater
+    }
+    private func quitNow() {
+        guard quitting else { return }
+        quitting = false
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     // MARK: 提示

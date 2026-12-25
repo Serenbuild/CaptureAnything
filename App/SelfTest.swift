@@ -1,6 +1,6 @@
 import AppKit
 
-private func requireTest(_ condition: Bool, _ message: String) {
+func requireTest(_ condition: Bool, _ message: String) {
     if !condition {
         FileHandle.standardError.write(Data(("FAILED: " + message + "\n").utf8))
         exit(1)

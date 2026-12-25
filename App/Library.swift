@@ -212,6 +212,8 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     var edit: ((URL) -> Void)?
     var pin: ((URL) -> Void)?
     var notify: ((String) -> Void)?
+    /// 登记一件要写文件的事：窗口关了也要做完。
+    var begin: () -> () -> Void = { {} }
 
     override init() {
         window = EditorWindow(contentRect: NSRect(x: 0, y: 0, width: 896, height: 610),
@@ -412,7 +414,7 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         let taken = Hotkeys.actions.filter { Hotkeys.failed($0.id) }.compactMap { labels[$0.id] }
         if !taken.isEmpty {
             let names = taken.joined(separator: L("、", ", "))
-            page.footer = L("⚠︎ 快捷键注册失败：\(names)    ", "⚠︎ Shortcut unavailable: \(names)    ") + page.footer
+            page.footer = L("⚠︎ 快捷键被占用：\(names)    ", "⚠︎ Shortcut already in use: \(names)    ") + page.footer
         }
         search.isHidden = showingSettings
         scroll.isHidden = showingSettings
@@ -492,9 +494,17 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     @objc private func trash() {
         let items = chosen
         guard !items.isEmpty else { return }
-        for item in items { try? FileManager.default.trashItem(at: item.url, resultingItemURL: nil) }
+        var failure: Error?
+        var moved = 0
+        for item in items {
+            do { try FileManager.default.trashItem(at: item.url, resultingItemURL: nil); moved += 1 }
+            catch { failure = error }
+        }
         reload()
-        notify?(L("已移到废纸篓 \(items.count) 项", "Moved to Trash: \(items.count)"))
+        if let failure {
+            let left = items.count - moved
+            notify?(L("\(left) 项没能移到废纸篓：\(failure.localizedDescription)", "\(left) not moved to Trash: \(failure.localizedDescription)"))
+        } else { notify?(L("已移到废纸篓 \(moved) 项", "Moved to Trash: \(moved)")) }
     }
     @objc private func rename() {
         guard let item = chosen.first else { return }
@@ -507,12 +517,8 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         alert.addButton(withTitle: L("取消", "Cancel"))
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] response in
-            let name = field.stringValue.replacingOccurrences(of: "/", with: "-")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard response == .alertFirstButtonReturn, !name.isEmpty, name != item.name else { return }
-            let target = item.url.deletingLastPathComponent()
-                .appendingPathComponent(name).appendingPathExtension(item.url.pathExtension)
-            do { try FileManager.default.moveItem(at: item.url, to: target) }
+            guard response == .alertFirstButtonReturn else { return }
+            do { guard try Store.rename(item, to: field.stringValue) != nil else { return } }
             catch { self?.notify?(error.localizedDescription) }
             self?.reload()
         }
@@ -520,14 +526,16 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
     @objc private func exportGIF() {
         guard let item = chosen.first else { return }
         notify?(L("正在导出 GIF…", "Exporting GIF…"))
+        let end = begin(), notify = notify   // 窗口先关掉时，结果仍要告诉用户
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try Store.gif(from: item.url) }
             DispatchQueue.main.async { [weak self] in
                 switch result {
-                case .success: self?.notify?(L("GIF 已保存", "GIF saved"))
-                case .failure(let error): self?.notify?(error.localizedDescription)
+                case .success: notify?(L("GIF 已保存", "GIF saved"))
+                case .failure(let error): notify?(error.localizedDescription)
                 }
                 self?.reload()
+                end()
             }
         }
     }

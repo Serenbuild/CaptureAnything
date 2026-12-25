@@ -10,12 +10,12 @@ struct Hotkey: Equatable {
 }
 
 /// 快捷键配置存在应用的偏好设置里，常驻进程读取同一份。
-/// 全局快捷键只有前 globalCount 项，默认值要和 Agent/agent.m 里的表保持一致；
+/// 全局快捷键只有前 globalCount 项，顺序要和 Agent/agent.m 里的表一致；
 /// 之后的项只在截图框选界面里生效，不注册到系统。
 enum Hotkeys {
     static var actions: [(id: String, title: String, code: Int, key: String)] {
-        [("capture", L("截图", "Capture"), kVK_ANSI_A, "a"),
-         ("library", L("打开截图库", "Open Library"), kVK_ANSI_E, "e"),
+        [("capture", L("截图", "Capture"), Int(CA_CAPTURE_CODE), CA_CAPTURE_LETTER),
+         ("library", L("打开截图库", "Open Library"), Int(CA_LIBRARY_CODE), CA_LIBRARY_LETTER),
          ("ocr", L("取字（仅框选时）", "Read text (while framing)"), kVK_ANSI_O, "o")]
     }
     static let globalCount = 2
@@ -25,8 +25,8 @@ enum Hotkeys {
         let key = get(id)
         return key.code == Int(event.keyCode) && key.mods == carbon(event.modifierFlags)
     }
-    static let reloadNotice = Notification.Name("com.serenbuild.CaptureAnything.hotkeys.reload")
-    static let suspendNotice = Notification.Name("com.serenbuild.CaptureAnything.hotkeys.suspend")
+    static let reloadNotice = Notification.Name(CA_NOTE_RELOAD)
+    static let suspendNotice = Notification.Name(CA_NOTE_SUSPEND)
     static var store = UserDefaults.standard
 
     static func post(_ name: Notification.Name) {
@@ -40,7 +40,7 @@ enum Hotkeys {
     }
 
     static func get(_ id: String) -> Hotkey {
-        guard let saved = store.dictionary(forKey: "hotkey." + id),
+        guard let saved = store.dictionary(forKey: CA_KEY_HOTKEY_PREFIX + id),
               let code = saved["code"] as? Int, let mods = saved["mods"] as? Int,
               let key = saved["key"] as? String else { return fallback(id) }
         return Hotkey(code: code, mods: mods, key: key)
@@ -49,8 +49,8 @@ enum Hotkeys {
     /// nil 表示恢复默认。
     static func set(_ id: String, _ value: Hotkey?) {
         if let value {
-            store.set(["code": value.code, "mods": value.mods, "key": value.key], forKey: "hotkey." + id)
-        } else { store.removeObject(forKey: "hotkey." + id) }
+            store.set(["code": value.code, "mods": value.mods, "key": value.key], forKey: CA_KEY_HOTKEY_PREFIX + id)
+        } else { store.removeObject(forKey: CA_KEY_HOTKEY_PREFIX + id) }
     }
 
     static func carbon(_ flags: NSEvent.ModifierFlags) -> Int {
@@ -103,9 +103,9 @@ enum Hotkeys {
         return nil
     }
 
-    /// 常驻进程注册失败的项。
+    /// 常驻进程查到被占用、或注册失败的项。
     static func failed(_ id: String) -> Bool {
         guard let index = actions.firstIndex(where: { $0.id == id }) else { return false }
-        return store.integer(forKey: "hotkeyFailures") & (1 << index) != 0
+        return store.integer(forKey: CA_KEY_HOTKEY_FAILURES) & (1 << index) != 0
     }
 }

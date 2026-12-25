@@ -160,7 +160,7 @@ final class SettingsPage: NSView {
         }
         let failed = Hotkeys.actions.filter { Hotkeys.failed($0.id) }.map(\.title)
         let note = recorder.message ?? (failed.isEmpty ? L("系统自带的快捷键（如 ⇧⌘4）需先在系统设置里关闭才能录到。", "To use a macOS shortcut such as ⇧⌘4, first turn it off in System Settings.")
-                                        : L("注册失败：\(failed.joined(separator: "、"))，请换一个组合。", "Unavailable: \(failed.joined(separator: ", ")). Try another combination."))
+                                        : L("被系统或其他应用占用：\(failed.joined(separator: "、"))，请换一个组合。", "Already in use: \(failed.joined(separator: ", ")). Try another combination."))
         let below = keys.maxY
         Draw.text(note, x, below + 20, 11, recorder.message != nil || !failed.isEmpty ? ink.accent : ink.quiet, width: w - 90)
         let reset = L("恢复默认", "Restore Defaults"), rw = Draw.width(reset, 12, .semibold)

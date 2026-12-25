@@ -10,6 +10,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/file.h>
+#include "Shared.h"
 
 extern char **environ;
 
@@ -19,16 +20,16 @@ static pid_t worker_pid = 0;
 static unsigned conflicts = 0;
 static EventHotKeyRef registered[8];
 
-/* 默认快捷键要和 App/Hotkeys.swift 保持一致。 */
+/* 顺序要和 App/Hotkeys.swift 的 actions 一致，冲突标记按位置对应。 */
 static const struct { const char *command; UInt32 key; const char *letter; const char *title; const char *english; } keys[] = {
-    { "capture", kVK_ANSI_A, "a", "截图", "Capture" },
-    { "library", kVK_ANSI_E, "e", "截图库…", "Library…" },
+    { "capture", CA_CAPTURE_CODE, CA_CAPTURE_LETTER, "截图", "Capture" },
+    { "library", CA_LIBRARY_CODE, CA_LIBRARY_LETTER, "截图库…", "Library…" },
 };
 #define KEY_COUNT (sizeof keys / sizeof keys[0])
 
 /* 界面语言和 App/Language.swift 读同一个键，没选过时跟随系统。 */
 static BOOL chinese(void) {
-    id chosen = [NSUserDefaults.standardUserDefaults objectForKey:@"chinese"];
+    id chosen = [NSUserDefaults.standardUserDefaults objectForKey:@CA_KEY_CHINESE];
     if (chosen) return [chosen boolValue];
     return [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
 }
@@ -86,7 +87,7 @@ static void current_key(NSUInteger i, NSInteger *code, NSInteger *mods, NSString
     *mods = cmdKey | optionKey;
     *letter = @(keys[i].letter);
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults
-        dictionaryForKey:[@"hotkey." stringByAppendingString:@(keys[i].command)]];
+        dictionaryForKey:[@CA_KEY_HOTKEY_PREFIX stringByAppendingString:@(keys[i].command)]];
     NSNumber *c = saved[@"code"], *m = saved[@"mods"];
     NSString *k = saved[@"key"];
     if ([c isKindOfClass:NSNumber.class] && [m isKindOfClass:NSNumber.class] && [k isKindOfClass:NSString.class]) {
@@ -103,7 +104,30 @@ static void unregister_hotkeys(void) {
     }
 }
 
-static void register_hotkeys(void) {
+/* 普通方式注册同一个组合，两个应用都会成功，所以占用要主动查：
+   一是系统设置里开着的快捷键，二是被别的应用独占的组合。
+   别的应用用普通方式注册的，系统没有办法查到。 */
+static BOOL hotkey_taken(NSInteger code, NSInteger mods, EventHotKeyID identifier) {
+    CFArrayRef system = NULL;
+    BOOL taken = NO;
+    if (CopySymbolicHotKeys(&system) == noErr && system) {
+        for (NSDictionary *entry in (__bridge NSArray *)system) {
+            if ([entry[(__bridge NSString *)kHISymbolicHotKeyEnabled] boolValue] &&
+                [entry[(__bridge NSString *)kHISymbolicHotKeyCode] integerValue] == code &&
+                [entry[(__bridge NSString *)kHISymbolicHotKeyModifiers] integerValue] == mods) taken = YES;
+        }
+    }
+    if (system) CFRelease(system);
+    if (taken) return YES;
+    EventHotKeyRef probe = NULL;
+    OSStatus status = RegisterEventHotKey((UInt32)code, (UInt32)mods, identifier, GetApplicationEventTarget(),
+                                          kEventHotKeyExclusive, &probe);
+    if (probe) UnregisterEventHotKey(probe);
+    return status == eventHotKeyExistsErr;
+}
+
+/* 量内存时（--measure-idle）不改用户的设置。 */
+static void register_hotkeys(BOOL record) {
     unregister_hotkeys();
     conflicts = 0;
     for (NSUInteger i = 0; i < KEY_COUNT; i++) {
@@ -112,11 +136,12 @@ static void register_hotkeys(void) {
         current_key(i, &code, &mods, &letter);
         if (code < 0) continue;
         EventHotKeyID identifier = { 'CAPA', (UInt32)i };
+        if (hotkey_taken(code, mods, identifier)) conflicts |= 1u << i;
         if (RegisterEventHotKey((UInt32)code, (UInt32)mods, identifier, GetApplicationEventTarget(), 0,
                                 &registered[i]) != noErr)
             conflicts |= 1u << i;
     }
-    [NSUserDefaults.standardUserDefaults setInteger:conflicts forKey:@"hotkeyFailures"];
+    if (record) [NSUserDefaults.standardUserDefaults setInteger:conflicts forKey:@CA_KEY_HOTKEY_FAILURES];
 }
 
 /* 取景框，左上角框外一个小圆点，和应用图标一致。自己画比载入系统符号省内存。 */
@@ -210,7 +235,7 @@ static void report_idle(void) {
 
 /* 有新版本时只在菜单里多一行，不弹窗。 */
 - (void)showUpdate {
-    NSString *version = [NSUserDefaults.standardUserDefaults stringForKey:@"availableVersion"];
+    NSString *version = [NSUserDefaults.standardUserDefaults stringForKey:@CA_KEY_AVAILABLE_VERSION];
     NSString *mine = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     BOOL newer = version && mine && [version compare:mine options:NSNumericSearch] == NSOrderedDescending;
     self.update.hidden = !newer;
@@ -221,7 +246,7 @@ static void report_idle(void) {
     [self.resume invalidate];
     self.resume = nil;
     CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
-    register_hotkeys();
+    register_hotkeys(YES);
     [self buildMenu];
 }
 
@@ -241,8 +266,8 @@ static void report_idle(void) {
 /* 联网放在 worker 里做，这里只决定要不要叫它起来。 */
 - (void)checkUpdates {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if ([defaults objectForKey:@"autoUpdate"] && ![defaults boolForKey:@"autoUpdate"]) return;
-    NSDate *last = [defaults objectForKey:@"lastUpdateCheck"];
+    if ([defaults objectForKey:@CA_KEY_AUTO_UPDATE] && ![defaults boolForKey:@CA_KEY_AUTO_UPDATE]) return;
+    NSDate *last = [defaults objectForKey:@CA_KEY_LAST_CHECK];
     if ([last isKindOfClass:NSDate.class] && -last.timeIntervalSinceNow < 20 * 3600) return;
     send_command("autoupdate");
 }
@@ -251,7 +276,7 @@ static void report_idle(void) {
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
     self.item.button.image = status_icon();
     self.item.button.toolTip = @"CaptureAnything";
-    register_hotkeys();
+    register_hotkeys(!self.measuring);
     [self buildMenu];
 
     /* 启动阶段的临时分配还给系统。 */
@@ -260,11 +285,11 @@ static void report_idle(void) {
     });
     NSDistributedNotificationCenter *center = NSDistributedNotificationCenter.defaultCenter;
     const struct { NSString *name; SEL action; } observed[] = {
-        { @"com.serenbuild.CaptureAnything.hotkeys.reload", @selector(reload:) },
-        { @"com.serenbuild.CaptureAnything.hotkeys.suspend", @selector(suspend:) },
-        { @"com.serenbuild.CaptureAnything.update", @selector(updateFound:) },
+        { @CA_NOTE_RELOAD, @selector(reload:) },
+        { @CA_NOTE_SUSPEND, @selector(suspend:) },
+        { @CA_NOTE_UPDATE, @selector(updateFound:) },
         /* 换语言就重建菜单。 */
-        { @"com.serenbuild.CaptureAnything.language", @selector(reload:) },
+        { @CA_NOTE_LANGUAGE, @selector(reload:) },
     };
     for (size_t i = 0; i < sizeof observed / sizeof observed[0]; i++)
         [center addObserver:self selector:observed[i].action name:observed[i].name object:nil
@@ -276,7 +301,7 @@ static void report_idle(void) {
         return;
     }
     /* 只有首次安装（引导还没走完或跳过）时弹出引导，其余启动一律安静。 */
-    if (![NSUserDefaults.standardUserDefaults boolForKey:@"onboardingDone"]) send_command("welcome");
+    if (![NSUserDefaults.standardUserDefaults boolForKey:@CA_KEY_ONBOARDED]) send_command("welcome");
     [NSTimer scheduledTimerWithTimeInterval:90 target:self selector:@selector(checkUpdates) userInfo:nil repeats:NO];
     NSTimer *daily = [NSTimer scheduledTimerWithTimeInterval:6 * 3600 target:self selector:@selector(checkUpdates)
                                                     userInfo:nil repeats:YES];

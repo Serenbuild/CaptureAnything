@@ -50,13 +50,16 @@ enum Detect {
     /// 需要「辅助功能」权限；没有权限时返回空数组，退回窗口级识别。
     static func elements(pid: pid_t, at point: CGPoint) -> [CGRect] {
         guard elementsAllowed, pid != ProcessInfo.processInfo.processIdentifier else { return [] }
+        // 超时要设在系统级元素上才对每个元素生效；只设在应用元素上，逐级往上问时仍是默认的几秒。
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.08)
+        // 遮罩盖着全屏，对方应用再慢也不能一直等。
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.25
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, 0.08)
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &found) == .success,
               var element = found else { return [] }
         var chain = [CGRect]()
-        for _ in 0..<24 {
+        for _ in 0..<24 where ProcessInfo.processInfo.systemUptime < deadline {
             if let rect = frame(element), rect.width >= 16, rect.height >= 12, rect.contains(point),
                chain.last.map({ abs($0.width - rect.width) + abs($0.height - rect.height) > 6 }) ?? true {
                 chain.append(rect)

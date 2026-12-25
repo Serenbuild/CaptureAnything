@@ -23,6 +23,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var timer: Timer?
     private var since = Date()
     private var stopRequested = false
+    /// 中途出错、只留下前面一部分。
+    private(set) var interrupted = false
     var done: ((Result<URL, Error>) -> Void)?
     var windowNumbers: [Int] { [hud.windowNumber, guide.windowNumber] }
 
@@ -76,6 +78,34 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// 每隔两秒把已录内容落成可播放的一段：断电、崩溃或磁盘写满时，前面的部分还在。
+    static func writer(_ url: URL, width: Int, height: Int, audio: Bool) throws
+        -> (AVAssetWriter, video: AVAssetWriterInput, sound: AVAssetWriterInput?) {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)
+        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height
+        ])
+        video.expectsMediaDataInRealTime = true
+        writer.add(video)
+        guard audio else { return (writer, video, nil) }
+        let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000,
+            AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128000
+        ])
+        sound.expectsMediaDataInRealTime = true
+        writer.add(sound)
+        return (writer, video, sound)
+    }
+
+    /// 文件里已经写下的部分能不能播放。
+    static func playable(_ url: URL) -> Bool {
+        let asset = AVURLAsset(url: url)
+        return asset.isPlayable && CMTimeGetSeconds(asset.duration) > 0
+    }
+
     @MainActor private func open() async throws {
         // 边框和计时条不能录进画面。
         let source = try await Source.make(screen, excluding: windowNumbers)
@@ -90,23 +120,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         config.capturesAudio = audio
         config.excludesCurrentProcessAudio = true
 
-        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        let video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: config.width,
-            AVVideoHeightKey: config.height
-        ])
-        video.expectsMediaDataInRealTime = true
-        writer.add(video)
-        if audio {
-            let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000,
-                AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128000
-            ])
-            sound.expectsMediaDataInRealTime = true
-            writer.add(sound)
-            self.sound = sound
-        }
+        let (writer, video, sound) = try Self.writer(url, width: config.width, height: config.height, audio: audio)
+        self.sound = sound
         guard writer.startWriting() else { throw writer.error ?? CaptureError.recording }
         self.writer = writer
         self.video = video
@@ -123,6 +138,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func tick() {
+        // 多半是磁盘写满：马上停下，别让人对着已经录不进去的画面继续操作。
+        if writer?.status == .failed { finish(); return }
         let seconds = Int(Date().timeIntervalSince(since))
         clock.stringValue = String(format: L("● %02d:%02d  录制中", "● %02d:%02d  REC"), seconds/60, seconds%60)
     }
@@ -169,6 +186,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             DispatchQueue.main.async { self.end(.failure(CaptureError.recording)) }
             return
         }
+        guard writer.status == .writing else {
+            DispatchQueue.main.async { self.end(.failure(writer.error ?? CaptureError.recording)) }
+            return
+        }
         // 画面静止时系统不再发帧，补一帧到当前时刻，时长才和实际一致。
         if let last {
             let now = CMClockGetTime(CMClockGetHostTimeClock())
@@ -193,7 +214,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         timer?.invalidate()
         guide.orderOut(nil)
         hud.orderOut(nil)
-        if case .failure = result { try? FileManager.default.removeItem(at: url) }
+        var result = result
+        if case .failure = result {
+            if Self.playable(url) { interrupted = true; result = .success(url) }
+            else { try? FileManager.default.removeItem(at: url) }
+        }
         done?(result)
         done = nil
     }

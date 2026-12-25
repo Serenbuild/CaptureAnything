@@ -41,8 +41,9 @@ jobs:
           pattern: dmg-*
           path: dist
           merge-multiple: true
-      - name: Publish both disk images
+      # Stays a draft until Scripts/publish.sh adds signatures made with the offline key.
+      - name: Draft a release with both disk images
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --verify-tag --title "CaptureAnything $GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --draft --verify-tag --title "CaptureAnything $GITHUB_REF_NAME" --generate-notes

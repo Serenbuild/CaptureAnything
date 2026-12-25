@@ -1,7 +1,7 @@
 # CaptureAnything
 
 [![macOS build](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml/badge.svg?branch=main)](https://github.com/Serenbuild/CaptureAnything/actions/workflows/mac.yml)
-[![Preview v0.7.1](https://img.shields.io/badge/preview-v0.8.0-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
+[![Preview v0.8.0](https://img.shields.io/badge/preview-v0.8.0-d1244f?style=flat)](https://github.com/Serenbuild/CaptureAnything/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-30383c?style=flat&logo=apple&logoColor=white)
 ![Apple Silicon | Intel](https://img.shields.io/badge/arch-Apple_Silicon_%7C_Intel-456a76?style=flat)
@@ -41,7 +41,7 @@ Preview builds are ad hoc signed. The Intel build has not been verified on Intel
 | ⌥⌘E | Anywhere: open the library |
 | ⌥⌘O | In the capture view only: recognise text in the selection (same as the toolbar button and the O key) |
 
-All three can be changed or disabled (press Delete) on the settings page. A combination needs at least ⌘, ⌥ or ⌃; F1–F20 can be used alone. To record a shortcut that macOS already uses, turn it off in System Settings first.
+All three can be changed or disabled (press Delete) on the settings page. A combination needs at least ⌘, ⌥ or ⌃; F1–F20 can be used alone. To record a shortcut that macOS already uses, turn it off in System Settings first. The settings page marks shortcuts taken by macOS or held exclusively by another app; macOS offers no way to detect other overlaps.
 
 ## Framing
 
@@ -73,7 +73,7 @@ Drag an existing annotation to move it, double-click text to edit it, hold Shift
 
 **Scrolling capture** (**Scroll** on the toolbar). Frame the area that scrolls and click the button. Scroll down yourself with a mouse or trackpad, or click **Auto scroll** (needs Accessibility permission) to have the page move down smoothly. Stop whenever you like: press Esc or Space, click, scroll yourself or move the pointer away, then continue if you want. It stops by itself at the bottom; click Done to copy the whole image.
 
-Sticky headers and fixed footers are kept only once. A fixed sidebar may repeat, so frame just the main content. Frame what actually scrolls and leave out scroll bars. When scrolling by hand, go slowly and keep more than half a screen of overlap; if it reports that a frame was not stitched, scroll back to the previous position. Only downward scrolling is supported, up to 80,000 pixels in height. Producing a wide image near that limit temporarily uses about 1.2 GB of memory, and some apps cannot paste an image that large; take the file from the library instead.
+Sticky headers and fixed footers are kept only once. A fixed sidebar may repeat, so frame just the main content. Frame what actually scrolls and leave out scroll bars. When scrolling by hand, go slowly and keep more than half a screen of overlap; if it reports that a frame was not stitched, scroll back to the previous position. Scrolling captures and recordings read the live screen, so annotations and masks you have drawn are not carried over; the app tells you first and continues on the second click. Choosing Edit stores the original in the library before the editor opens, if automatic saving is on. Only downward scrolling is supported, up to 80,000 pixels in height. Producing a wide image near that limit temporarily uses about 1.2 GB of memory, and some apps cannot paste an image that large; take the file from the library instead.
 
 **Editing annotations.** Finished annotations have handles: drag the annotation to move it, drag a dot to resize it (the corners of text and number marks scale them), press Delete to remove it, double-click text to change it. Annotations can also be dragged while the arrow (move selection) tool is active. Text gets a contrasting backdrop: white behind red, blue and black, dark behind orange, green and white.
 
@@ -91,12 +91,12 @@ In the library, ⌘, opens settings, ⌘1–⌘4 switch between all / screenshot
 
 ## Screen recording
 
-Records the selected area to H.264 MP4 at 30 frames per second. The file is on the clipboard when you finish, ready to paste. System audio is off by default and can be enabled in settings. The microphone is not supported yet. GIFs are exported from the library, up to 60 seconds.
+Records the selected area to H.264 MP4 at 30 frames per second. The file is on the clipboard when you finish, ready to paste. System audio is off by default and can be enabled in settings. The microphone is not supported yet. GIFs are exported from the library, up to 60 seconds. The file is made playable every two seconds, so if recording is cut short, for example by a full disk or a crash, the part before that is kept.
 
 ## Mask before you share
 
 - To hide account numbers, IDs or passwords, use the **solid mask**. Pixelation only lowers the resolution.
-- Auto mask (M) covers mainland China mobile numbers, some Chinese ID numbers, long numbers, email addresses, IPv4 addresses and labelled fields. Click a box to exclude it, press Return to confirm. It cannot find everything: handle photos, faces, QR codes and signatures yourself.
+- Auto mask (M) covers mainland China mobile numbers, some Chinese ID numbers, long numbers, email addresses, IPv4 addresses and labelled fields, including forms with the value in a column further right. Click a box to exclude it, press Return to confirm. It cannot find everything: handle photos, faces, QR codes and signatures yourself.
 - Text recognition reads the current image including your annotations, so masked content is not read. It does not mask anything by itself.
 - The clipboard is written with `currentHostOnly`. Clipboard managers and other local apps may still record it. If `~/Pictures` syncs to a cloud service, so do your screenshots.
 
@@ -108,11 +108,13 @@ About half of the idle memory is the AppKit cost of the menu bar icon. Without t
 
 ## Versions and updates
 
-**About CaptureAnything** in the menu bar shows the version and can check for updates. It also checks once a day by default (you can turn this off) and only adds an update item to the menu, with no pop-up. Downloads are verified against the SHA-256 published by GitHub before installing, and the old version goes to the Trash.
+**About CaptureAnything** in the menu bar shows the version and can check for updates. It also checks once a day by default (you can turn this off) and only adds an update item to the menu, with no pop-up. A download is installed only if it matches the SHA-256 published by GitHub and carries the author's Ed25519 signature, checked against a public key inside the app; otherwise the app opens the download page instead. The old version goes to the Trash.
 
 Updates are read from this repository's GitHub Releases. Because builds are ad hoc signed, you need to grant Screen Recording again after an update.
 
-To publish a version: change the version in `App/Info.plist` and the preview badge in both READMEs, commit, then push a tag with the same number (such as `v0.8.0`). `release.yml` builds both DMGs and creates the Release.
+To publish a version: change the version in `App/Info.plist` and the preview badge in both READMEs, commit, then push a tag with the same number (such as `v0.8.0`). `release.yml` builds both DMGs and creates a draft Release. Then run `bash Scripts/publish.sh v0.8.0` on your own Mac: it signs both DMGs with your private key, uploads the signatures and publishes the draft.
+
+Once, before the first release, run `swift Scripts/updatekey.swift init`. It keeps the private key in `~/.captureanything-update-key` (back it up; never commit it or store it in CI) and writes the public key to `App/UpdateKey.swift`, which you commit.
 
 ## Build from source
 

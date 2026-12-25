@@ -73,16 +73,34 @@ enum Store {
             let kind: Kind
             switch url.pathExtension.lowercased() {
             case "png", "jpg", "jpeg":
-                // 长图靠文件名里的标签认，中英文两种都要认。
-                let stem = url.deletingPathExtension().lastPathComponent
-                let long = stem.contains("长图") || stem.range(of: #" Scrolling( \d+)?$"#, options: .regularExpression) != nil
-                kind = long ? .long : .shot
+                kind = isLong(url) ? .long : .shot
             case "mp4", "mov", "gif": kind = .video
             default: continue
             }
             items.append(Item(url: url, kind: kind, date: values.creationDate ?? .distantPast))
         }
         return items.sorted { $0.date > $1.date }
+    }
+
+    /// 长图靠文件名里的标签认，中英文两种都要认；改名后标签没了，就看文件上留的记号。
+    private static let longMark = CA_IDENTIFIER + ".long"
+    private static func isLong(_ url: URL) -> Bool {
+        let stem = url.deletingPathExtension().lastPathComponent
+        return stem.contains("长图") || stem.range(of: #" Scrolling( \d+)?$"#, options: .regularExpression) != nil
+            || getxattr(url.path, longMark, nil, 0, 0, 0) >= 0
+    }
+
+    /// 改名，返回新位置；名字为空或没变时返回 nil。
+    static func rename(_ item: Item, to text: String) throws -> URL? {
+        // 以点开头的文件会被当成隐藏文件，从截图库里消失。
+        let name = String(text.replacingOccurrences(of: "/", with: "-")
+            .drop { $0 == "." || $0.isWhitespace }).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != item.name else { return nil }
+        let target = item.url.deletingLastPathComponent()
+            .appendingPathComponent(name).appendingPathExtension(item.url.pathExtension)
+        try FileManager.default.moveItem(at: item.url, to: target)
+        if item.kind == .long { setxattr(target.path, longMark, "1", 1, 0, 0) }
+        return target
     }
 
     static func thumbnail(_ item: Item, side: Int = 420) -> NSImage? {
@@ -123,10 +141,10 @@ enum Store {
                 .appendingPathComponent("\(video.deletingPathExtension().lastPathComponent) \(n).gif")
             n += 1
         }
-        guard let out = CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, count, nil)
-        else { throw CaptureError.bitmap }
-        CGImageDestinationSetProperties(out, [kCGImagePropertyGIFDictionary:
-            [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+        // 写完整了才换成正式的名字，中途失败不留半截文件。
+        let draft = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).gif")
+        defer { try? FileManager.default.removeItem(at: draft) }
+        var out: GIFWriter?
         let maker = AVAssetImageGenerator(asset: asset)
         maker.appliesPreferredTrackTransform = true
         maker.maximumSize = CGSize(width: 960, height: 960)
@@ -136,11 +154,12 @@ enum Store {
             try autoreleasepool {
                 let frame = try maker.copyCGImage(at: CMTime(seconds: Double(i) / fps, preferredTimescale: 600),
                                                   actualTime: nil)
-                CGImageDestinationAddImage(out, frame, [kCGImagePropertyGIFDictionary:
-                    [kCGImagePropertyGIFDelayTime: 1 / fps]] as CFDictionary)
+                if out == nil { out = try GIFWriter(draft, width: frame.width, height: frame.height) }
+                try out?.add(frame, delay: Int(100 / fps))
             }
         }
-        guard CGImageDestinationFinalize(out) else { throw CaptureError.bitmap }
+        try out?.finish()
+        try FileManager.default.moveItem(at: draft, to: url)
         return url
     }
 }

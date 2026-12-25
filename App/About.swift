@@ -15,6 +15,18 @@ final class About: NSObject, NSWindowDelegate {
     var closed: (() -> Void)?
     /// 安装完成后由外层退出并重开。
     var installed: ((URL) -> Void)?
+    /// 登记安装过程：窗口关了也要做完，不能停在替换到一半。
+    var begin: () -> () -> Void = { {} }
+    /// 窗口已经关掉时，失败原因从这里告诉用户。
+    var notify: ((String) -> Void)?
+    private var title: String {
+        guard let release else { return L("检查更新", "Check for Updates") }
+        return canInstall(release) ? L("下载并安装 \(release.version)", "Install \(release.version)")
+            : L("打开 \(release.version) 下载页", "Get \(release.version)")
+    }
+    private func canInstall(_ release: Release) -> Bool {
+        Updater.installable(release) && Updater.replaceable(Bundle.main.bundleURL)
+    }
 
     override init() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 400),
@@ -75,8 +87,7 @@ final class About: NSObject, NSWindowDelegate {
         automatic.sizeToFit()
         automatic.setFrameOrigin(NSPoint(x: 210 - automatic.frame.width/2, y: 140))
         home.title = L("项目主页", "Project Page")
-        action.title = release.map { L("下载并安装 \($0.version)", "Install \($0.version)") }
-            ?? L("检查更新", "Check for Updates")
+        action.title = title
         if !busy { status.stringValue = "" }
     }
 
@@ -105,9 +116,10 @@ final class About: NSObject, NSWindowDelegate {
             do {
                 if let release = try await Updater.check() {
                     self.release = release
-                    self.action.title = L("下载并安装 \(release.version)", "Install \(release.version)")
+                    self.action.title = self.title
                     self.action.frame = NSRect(x: 110, y: 42, width: 200, height: 32)
-                    self.status.stringValue = L("发现新版本。安装后应用会自动重开，系统可能要求重新授权屏幕录制。", "Update available. The app reopens afterwards; macOS may ask for Screen Recording again.")
+                    self.status.stringValue = !self.canInstall(release) ? L("发现新版本。这一版要在浏览器里下载安装。", "Update available. Download this one in your browser.")
+                        : L("发现新版本。安装后应用会自动重开，系统可能要求重新授权屏幕录制。", "Update available. The app reopens afterwards; macOS may ask for Screen Recording again.")
                 } else { self.status.stringValue = L("已经是最新版本。", "You're up to date.") }
             } catch { self.status.stringValue = error.localizedDescription }
         }
@@ -116,22 +128,26 @@ final class About: NSObject, NSWindowDelegate {
     private func install(_ release: Release) {
         guard !busy else { return }
         let target = Bundle.main.bundleURL
-        guard Updater.replaceable(target), release.sha256 != nil else {
+        guard canInstall(release) else {
             NSWorkspace.shared.open(release.page)   // 无法自动安装时交给浏览器
             return
         }
         busy = true
         action.isEnabled = false
         status.stringValue = L("正在下载…", "Downloading…")
+        let end = begin()
         Task { @MainActor in
+            defer { end() }
             do {
                 let dmg = try await Updater.download(release)
                 defer { try? FileManager.default.removeItem(at: dmg) }
                 self.status.stringValue = L("正在安装…", "Installing…")
                 try await Task.detached { try Updater.install(dmg, over: target, version: release.version) }.value
+                end()   // 先销掉登记，下面的退出就不用等自己
                 self.installed?(target)
             } catch {
                 self.status.stringValue = error.localizedDescription
+                if !self.window.isVisible { self.notify?(error.localizedDescription) }
                 self.busy = false
                 self.action.isEnabled = true
             }

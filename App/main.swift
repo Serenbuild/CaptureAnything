@@ -13,7 +13,7 @@ if CommandLine.arguments.contains("--self-test") {
     setvbuf(stdout, nil, _IOLBF, 0)
     // CAPTURE_LANGUAGE=en 用来渲染英文界面做版式检查。
     Language.forced = ProcessInfo.processInfo.environment["CAPTURE_LANGUAGE"] != "en"
-    do { try selfTest(); try checkEditor(); try checkOverlay(); try checkLanguage(); print("SELF-TEST COMPLETE"); exit(0) } catch { print(error); exit(1) }
+    do { try selfTest(); try checkEditor(); try checkOverlay(); try checkLanguage(); try checkRegressions(); print("SELF-TEST COMPLETE"); exit(0) } catch { print(error); exit(1) }
 }
 #endif
 let app = App()
