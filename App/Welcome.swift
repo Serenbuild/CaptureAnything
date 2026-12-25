@@ -226,9 +226,9 @@ final class Welcome: NSObject, NSWindowDelegate {
     private let note = NSTextField(labelWithString: "")
     private let dots = NSTextField(labelWithString: "")
     /// 右下角的大按钮永远是眼前该做的那件事：多数人只点这里。要绕开它，得去点旁边的小字 `aside`。
-    private let next = ThemedButton("", primary: true, ink: .guide, target: nil, action: nil)
-    private let back = ThemedButton("", ink: .guide, target: nil, action: nil)
-    private let again = ThemedButton("", ink: .guide, target: nil, action: nil)
+    private let next = ThemedButton("", primary: true, ink: .guide, pill: true, target: nil, action: nil)
+    private let back = ThemedButton("", ink: .guide, pill: true, target: nil, action: nil)
+    private let again = ThemedButton("", ink: .guide, pill: true, target: nil, action: nil)
     private let aside = NSButton()
     private let skipper = NSButton()
     private var languageObserver: NSObjectProtocol?
@@ -270,8 +270,8 @@ final class Welcome: NSObject, NSWindowDelegate {
         note.frame = NSRect(x: 30, y: 54, width: 800, height: 18)
         dots.alignment = .center
         dots.textColor = Ink.guide.accent
-        dots.frame = NSRect(x: 350, y: 20, width: 160, height: 18)
-        skipper.frame = NSRect(x: 28, y: 16, width: 110, height: 26)
+        dots.frame = NSRect(x: 350, y: 18, width: 160, height: 18)
+        skipper.frame = NSRect(x: 32, y: 15, width: 110, height: 26)
         skipper.alignment = .left
         for (button, action) in [(skipper, #selector(leftmost)), (aside, #selector(bypass)), (again, #selector(restart)),
                                  (back, #selector(previous)), (next, #selector(forward))] {
@@ -398,11 +398,14 @@ final class Welcome: NSObject, NSWindowDelegate {
         back.isHidden = page == 0
         skipper.title = last ? L("动手练一遍", "Practice") : practicing ? L("结束练习", "End Practice") : L("跳过引导", "Skip Guide")
         var right: CGFloat = 830
-        for (button, width) in [(next, asking ? 164 : 116), (back, 96), (again, 96)] as [(NSButton, CGFloat)] {
-            button.frame = NSRect(x: right - width, y: 12, width: width, height: 32)
-            right -= width + 6
+        for button in [next, back, again] where !button.isHidden {
+            button.frame = NSRect(x: right - button.snug, y: 12, width: button.snug, height: 32)
+            right = button.frame.minX - 8
         }
-        aside.frame = again.frame.insetBy(dx: 0, dy: 3)
+        // 小字紧挨着按钮，不管这一页有几个按钮。
+        aside.sizeToFit()
+        let wide = aside.frame.width + 12   // 两边各多留 6 点，好点一些
+        aside.frame = NSRect(x: right - 2 - wide, y: 15, width: wide, height: 26)
         dots.stringValue = (0...Self.lastPage).map { $0 == min(page, Self.lastPage) ? "●" : "○" }.joined(separator: " ")
     }
 

@@ -560,6 +560,9 @@ func checkPractice() throws {
                 if !fine { print("BUTTON: \(a.title) \(a.frame)") }
                 precondition(fine, "guide buttons fit side by side")
             }
+            // 绕开用的小字紧挨着右边那组按钮，不飘在中间。
+            let group = row.filter { $0 is ThemedButton }.map(\.frame.minX).min()!
+            precondition(row.allSatisfy { $0 is ThemedButton || $0.frame.minX < 40 || abs(group - $0.frame.maxX - 10) < 1 }, "the skip link sits beside the buttons")
             // 大按钮总在右下角；没做完的步骤不亮，回车也不归它。
             let main = row.first { $0.frame.maxX == 830 } as! ThemedButton
             let waiting = guide.page == Welcome.practicePage && !practice.paused || guide.page == Welcome.filmPage && guide.film?.watched == false

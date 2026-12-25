@@ -19,7 +19,7 @@ final class Practice: NSView {
     var finished: (() -> Void)?
 
     private let spot = Spot()
-    private let button = ThemedButton("", ink: .guide, target: nil, action: nil)
+    private let button = ThemedButton("", ink: .guide, pill: true, target: nil, action: nil)
     /// 进入这一步时已有的标注数，多出来的才算这一步画的。
     private var marked = 0
     private weak var canvas: Canvas?

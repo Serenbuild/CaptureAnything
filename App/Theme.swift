@@ -173,10 +173,15 @@ final class ThemedButton: NSButton {
     var primary = false { didSet { needsDisplay = true } }
     /// 固定配色；nil 表示跟随主题。
     private var fixed: Ink?
+    /// 两端全圆，使用引导里用。
+    private var pill = false
+    /// 按文字长短定的宽度。
+    var snug: CGFloat { max(84, ceil(Draw.width(title, 13, .semibold)) + 40) }
 
-    convenience init(_ title: String, primary: Bool = false, ink: Ink? = nil, target: AnyObject?, action: Selector?) {
+    convenience init(_ title: String, primary: Bool = false, ink: Ink? = nil, pill: Bool = false, target: AnyObject?, action: Selector?) {
         self.init(frame: .zero)
         fixed = ink
+        self.pill = pill
         self.title = title
         self.primary = primary
         self.target = target
@@ -186,11 +191,11 @@ final class ThemedButton: NSButton {
     override func draw(_ dirtyRect: NSRect) {
         let ink = fixed ?? Theme.ink
         let rect = bounds.insetBy(dx: 1, dy: 1)
-        let alpha: CGFloat = isEnabled ? (isHighlighted ? 0.8 : 1) : 0.45
-        if primary { Draw.box(rect, ink.accent.withAlphaComponent(alpha), 9) }
+        let alpha: CGFloat = isEnabled ? (isHighlighted ? 0.8 : 1) : 0.45, radius = pill ? rect.height/2 : 9
+        if primary { Draw.box(rect, ink.accent.withAlphaComponent(alpha), radius) }
         else {
-            Draw.box(rect, ink.side.withAlphaComponent(alpha), 9)
-            Draw.box(rect, ink.rule, 9, stroke: 1)
+            Draw.box(rect, ink.side.withAlphaComponent(alpha), radius)
+            Draw.box(rect, ink.rule, radius, stroke: 1)
         }
         let color = (primary ? ink.onAccent : ink.text).withAlphaComponent(alpha)
         let w = min(rect.width - 12, ceil(Draw.width(title, 13, .semibold)))
