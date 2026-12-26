@@ -446,7 +446,12 @@ private func checkLibraryFiles() throws {
 private func checkOfficialLinks() {
     let good = "https://github.com/Serenbuild/CaptureAnything/releases/download/v1/a.dmg"
     requireTest(Updater.official(URL(string: good)!), "our release")
-    for bad in ["http://github.com/Serenbuild/CaptureAnything/a.dmg", "https://github.com.example.com/Serenbuild/CaptureAnything/a",
+    requireTest(Updater.official(URL(string: "https://github.com/Serenbuild/CaptureAnything/releases/tag/v1.0.0")!), "release page")
+    for bad in [good + "?next=other", good.replacingOccurrences(of: "github.com", with: "github.com:8443"),
+                good.replacingOccurrences(of: "github.com", with: "user@github.com"),
+                good.replacingOccurrences(of: "v1", with: "%2F"),
+                "https://github.com/Serenbuild/CaptureAnything/issues/1",
+                "http://github.com/Serenbuild/CaptureAnything/a.dmg", "https://github.com.example.com/Serenbuild/CaptureAnything/a",
                 "https://github.com/someone/CaptureAnything/a.dmg", "https://github.com/Serenbuild/CaptureAnything/../../x/a.dmg",
                 "file:///Applications/Calculator.app"] {
         requireTest(!Updater.official(URL(string: bad)!), "refused: \(bad)")

@@ -32,14 +32,15 @@ enum Permission {
     }
 
     /// 清掉本应用的旧授权记录。换过版本后旧记录会显示已开启却不生效。
-    func reset() {
+    func reset() -> Bool {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
         process.arguments = ["reset", service, Updater.identifier]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try? process.run()
+        do { try process.run() } catch { return false }
         process.waitUntilExit()
+        return process.terminationReason == .exit && process.terminationStatus == 0
     }
 }
 
@@ -189,7 +190,10 @@ final class PermissionGuide: NSObject {
         status.stringValue = L("已请求系统把 CaptureAnything 列出来，请在列表里打开它的开关。", "Asked macOS to list CaptureAnything. Turn its switch on.")
     }
     @objc private func reset() {
-        permission.reset()
+        guard permission.reset() else {
+            status.stringValue = L("未能清除旧授权，请在系统设置中检查。", "Reset failed. Check the permission in System Settings.")
+            return
+        }
         status.stringValue = L("旧记录已清除，请重新把图标拖进列表。", "Old entry cleared. Drag the icon into the list again.")
     }
     @objc private func willClose() { finish(false) }
