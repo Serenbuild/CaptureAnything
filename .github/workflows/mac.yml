@@ -2,6 +2,8 @@ name: macOS preview
 on:
   push:
     branches: [dev, main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

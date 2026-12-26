@@ -49,8 +49,21 @@ enum Updater {
 
     /// 只认本仓库在 GitHub 上的 https 链接，其他地址一律当作没有发布信息。
     static func official(_ url: URL) -> Bool {
-        url.scheme == "https" && url.host == "github.com" && !url.pathComponents.contains("..") &&
-        url.path.lowercased().hasPrefix("/serenbuild/captureanything/")
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "https", parts.host?.lowercased() == "github.com",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              parts.query == nil, parts.fragment == nil else { return false }
+        let components = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count == 6 || components.count == 7, components[0].isEmpty,
+              components[1].lowercased() == "serenbuild", components[2].lowercased() == "captureanything",
+              components[3] == "releases" else { return false }
+        guard components.dropFirst(5).allSatisfy({ part in
+            guard let name = String(part).removingPercentEncoding else { return false }
+            return !name.isEmpty && name != "." && name != ".." && !name.contains("/")
+                && !name.contains("\\") && !name.contains("%")
+                && name.rangeOfCharacter(from: .controlCharacters) == nil
+        }) else { return false }
+        return components.count == 6 ? components[4] == "tag" : components[4] == "download"
     }
 
     static func parse(_ data: Data, trust: (URL) -> Bool = official) -> Release? {
@@ -93,7 +106,9 @@ enum Updater {
 
     /// 校验值、签名和内置公钥都齐了才能自动安装，否则交给浏览器。
     static func installable(_ release: Release, key: String = updatePublicKey) -> Bool {
-        release.sha256 != nil && release.signature != nil && verifier(key) != nil
+        guard let digest = release.sha256, digest.utf8.count == 64,
+              digest.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return false }
+        return release.signature != nil && verifier(key) != nil
     }
 
     /// 下载并核对两样东西：GitHub 给出的 SHA-256 说明没下坏；签名说明确实是作者发布的。
