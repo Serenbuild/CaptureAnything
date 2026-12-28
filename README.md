@@ -27,7 +27,7 @@ Download the DMG for your chip from [Releases](https://github.com/Serenbuild/Cap
 
 The app is not notarized by Apple, so macOS blocks the first launch. On macOS 15 or later, open it once, then click **Open Anyway** under System Settings → Privacy & Security. On macOS 14, right-click the app in Applications and choose **Open**.
 
-The first launch opens with a video of just over a minute, with music and with subtitles in English and Chinese: start a capture, frame a window, copy text, annotate, mask a phone number, paste, make a scrolling capture, switch between the four themes. Click it to pause, drag the progress bar to seek, and use the speaker button to mute it. It is part of the app and plays offline. **Next** lights up when it ends; **Skip Video** passes it. The guide then helps you allow screen recording and ends with a cheat sheet. **Let Me Try** on that last page lets you do the same steps by hand on a sample screen, which needs no permission and leaves your clipboard and library alone. You can skip the whole guide too, and replay it any time with **Getting Started…** in the menu. After that the app only adds a viewfinder icon to the menu bar and opens no window. Click the icon to run the actions below, change shortcuts, replay the guide, check the version or quit. Opening the app again while it is running (Launchpad, Spotlight) shows the library.
+The first launch opens with a video of just over a minute, with music and with subtitles in English and Chinese: start a capture, frame a window, copy text, annotate, mask a phone number, paste, make a scrolling capture (down or right), switch between the four themes. Click it to pause, drag the progress bar to seek, and use the speaker button to mute it. It is part of the app and plays offline. **Next** lights up when it ends; **Skip Video** passes it. The guide then helps you allow screen recording and ends with a cheat sheet. **Let Me Try** on that last page lets you do the same steps by hand on a sample screen, which needs no permission and leaves your clipboard and library alone. You can skip the whole guide too, and replay it any time with **Getting Started…** in the menu. After that the app only adds a viewfinder icon to the menu bar and opens no window. Click the icon to run the actions below, change shortcuts, replay the guide, check the version or quit. Opening the app again while it is running (Launchpad, Spotlight) shows the library.
 
 **Screen Recording permission.** In the guide, or on your first capture, click **Open System Settings**. The app places a small panel next to System Settings: drag its icon into the list and turn the switch on. If dragging fails, click **Add to the List**. Accessibility permission works the same way.
 
@@ -136,7 +136,7 @@ What the self-test cannot cover, to be confirmed by hand after granting permissi
 2. Typing annotations with a Chinese input method, with the candidate window visible.
 3. Focus returning to the previous app after a capture.
 4. Recording: length, picture quality, still frames, system audio.
-5. Scrolling capture, pins, Accessibility element detection.
+5. Scrolling capture down and to the right, pins, Accessibility element detection.
 
 ## License
 

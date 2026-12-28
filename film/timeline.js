@@ -16,7 +16,7 @@ export const CAPS = [
   { t0: 25.75, t1: 30, n: 5, dark: true, en: 'Press M to cover it. Check, then Return.', zh: '按 M 自动打码，看一眼再回车。' },
   { t0: 30.25, t1: 35.5, n: 6, en: 'Return copies it. Paste it anywhere.', zh: '回车复制，想贴哪里贴哪里。' },
   { t0: 36, t1: 41, n: 7, en: 'Too long for one screen? Press L and scroll.', zh: '一屏放不下？按 L，往下滚。' },
-  { t0: 41.25, t1: 45.75, n: 7, en: 'It all joins into one image.', zh: '滚过的地方，接成一张。' },
+  { t0: 41.25, t1: 45.75, n: 7, en: 'Down or right, it joins into one image.', zh: '往下、往右，都能接成一张。' },
   { t0: 46, t1: 51.75, n: 8, en: 'Record it. Pin it. Lift the text out.', zh: '录屏、钉住、取字，点一下就行。' },
   { t0: 52.25, t1: 59.75, n: 9, en: 'Make it yours. Four themes, one click.', zh: '四款主题，一点就换。' },
   { t0: 59.75, t1: 64, n: 9, en: 'Pick a frame color, too.', zh: '框选的颜色也能单独挑。' },

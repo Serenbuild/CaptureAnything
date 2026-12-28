@@ -219,7 +219,7 @@ const barState = t => t < 13 ? 'idle' : t < 16.5 ? 'copied' : t < 17.5 ? 'rect' 
 // —— 指针 ——
 const PATH = [[0, 760, 560], [2, 900, 420], [3.75, 900, 420], [4, 170, 210], [4.5, 1380, 280], [5, 1360, 740], [5.5, 880, 440], [7.75, 1020, 530, .75], [8, 1020, 530], [8.5, 880, 468, .5], [9, 880, 468],
   [9.5, 1020, 530, .5], [10.9, LEFT + NUM, 0, .5, 'line'], [14.6, 930, 450, .4], [16.4, LEFT - 14, WIN.N.y + 60, .5], [17, 0, 0, .4, 'title'], [17.55, 0, 0, .3, 'tail'], [18, 0, 0, .4, 'tip'], [18.6, 760, 296, .4], [19, 720, 344, .3],
-  [19.9, LEFT + 7, LINE(0), .4], [20.45, LEFT + 7, LINE(1), .3], [20.875, 930, 480, .25], [30, 930, 480], [31.5, 1420, 905, .5], [36.4, 1360, 280, .5], [42.3, 1597, 523, .5]];
+  [19.9, LEFT + 7, LINE(0), .4], [20.45, LEFT + 7, LINE(1), .3], [20.875, 930, 480, .25], [30, 930, 480], [31.5, 1420, 905, .5], [36.4, 1360, 280, .5], [42.3, 1664, 523, .5]];
 function pointer(t) {
   const word = LEFT + NUM + width(NOTE.lines[0], 20), spot = {
     line: [LEFT + NUM, LINE(0)], title: [LEFT + 14 + width(NOTE.title, 30, 700), WIN.N.y + 106], tail: [word + 164, LINE(0) - 74], tip: [word + 14, LINE(0) - 2] };
@@ -429,7 +429,7 @@ function draw(now) {                                      // now 是片子里的
   if (t >= 37 && t < 42.62) {                              // 长图控制条
     const im = UI.hud, w = im.width / 3, h = im.height / 3, x = VIEW.x + VIEW.w / 2 - w / 2 + 0, y = VIEW.y + VIEW.h + 12, px = Math.round((416 + scrolled(t)) * 2);
     g.drawImage(im, x, y, w, h); text(px === 832 ? L('向下滚动，或点「自动滚动」', 'Scroll down, or click Auto scroll') : L(`已拼接 ${px} px · 继续向下`, `Stitched ${px} px · Keep going`), x + 15, y + 28, 13.5, '#fff', 500);
-    if (t >= 42.5) fill(x + 500, y + 7, 74, 32, 'rgba(255,255,255,.35)', 7);
+    if (t >= 42.5) fill(x + w - 80, y + 7, 74, 32, 'rgba(255,255,255,.35)', 7);
   }
   if (strip) {                                             // 框撑开，露出接好的一整张
     const u = go(t, 42.5, .9), top = VIEW.y + VIEW.h - PAGE, f = mix(VIEW, { x: VIEW.x, y: top, w: VIEW.w, h: PAGE }, u);

@@ -32,7 +32,7 @@ Too long for one screen? Press L and scroll.
 
 9
 00:00:41,250 --> 00:00:45,750
-It all joins into one image.
+Down or right, it joins into one image.
 
 10
 00:00:46,000 --> 00:00:51,750
