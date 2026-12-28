@@ -534,7 +534,7 @@ func checkPractice() throws {
         guide.window.alphaValue = 0
         guide.window.orderFrontRegardless()
         func wait(_ what: String, _ done: () -> Bool) {
-            let limit = Date().addingTimeInterval(10)
+            let limit = Date().addingTimeInterval(30)   // 云端的 Intel 机器识别文字很慢
             while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
             if !done() { print("TIMEOUT: \(what) · step=\(practice.step) note=\(practice.note) offset=\(practice.page.offset) rows=\(practice.session?.rows ?? -1) \(practice.session?.caption.stringValue ?? "")") }
             precondition(done(), what)
@@ -882,7 +882,7 @@ func checkTextResult() throws {
         store.removePersistentDomain(forName: suite)
     }
     func wait(_ what: String, _ done: () -> Bool) {
-        let limit = Date().addingTimeInterval(8)
+        let limit = Date().addingTimeInterval(30)
         while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
         precondition(done(), what)
     }
