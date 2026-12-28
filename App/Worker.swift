@@ -424,7 +424,7 @@ final class App: NSObject, NSApplicationDelegate {
                 }
                 else {
                     // 几万像素的长图要压缩几秒，复制好了再说「已复制」。
-                    if final.height > 15000 { self.notify(L("正在生成长图…", "Creating the long image…")) }
+                    if max(final.width, final.height) > 15000 { self.notify(L("正在生成长图…", "Creating the long image…")) }
                     self.deliver(final, app: app, tag: L("长图", "Scrolling")) { [weak self] in
                         self?.notify(L("长图已复制 · \(final.width) × \(final.height)", "Long image copied · \(final.width) × \(final.height)"))
                     }

@@ -186,6 +186,10 @@ final class Editor: NSObject, NSWindowDelegate {
         canvas.changed = { [weak self] in self?.refresh() }
         root.layoutSubtreeIfNeeded()
         fit = min(1/scale, (w-20)/CGFloat(image.width))
+        // 横向长图按宽度缩就成了一条细线：改为按高度放满，左右滚动着看。
+        if image.width > image.height*4 {
+            fit = min(1/scale, max(fit, (scroll.contentSize.height-20)/CGFloat(image.height)))
+        }
         canvas.resize(fit)
         canvas.scroll(.zero)
         refresh()

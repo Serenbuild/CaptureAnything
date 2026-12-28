@@ -261,3 +261,10 @@ int sa_push(SAStitch *s,const uint8_t *p,size_t count){
     memcpy(s->last,p,s->h*stride);
     return d;
 }
+/* In small blocks, so both sides stay in the cache. */
+void sa_transpose(const uint32_t *in,int w,int h,uint32_t *out){
+    enum {B=32};
+    for(int top=0;top<h;top+=B) for(int left=0;left<w;left+=B)
+        for(int y=top;y<min_i(top+B,h);y++) for(int x=left;x<min_i(left+B,w);x++)
+            out[(size_t)x*h+y]=in[(size_t)y*w+x];
+}

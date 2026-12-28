@@ -124,7 +124,7 @@ final class Toolbar: NSView {
         add(ToolButton(.mask, symbol: "eye.slash", hint: L("自动打码  M", "Auto mask  M")))
         add(ToolButton(.ocr, symbol: "text.viewfinder",
                        hint: L("识别文字  ", "Read text  ") + (textKey.isEmpty ? "O" : L("O 或 \(textKey)", "O or \(textKey)")), caption: L("取字", "Text")))
-        add(ToolButton(.scroll, symbol: "arrow.up.and.down.text.horizontal", hint: L("滚动长截图  L", "Scrolling capture  L"), caption: L("长图", "Scroll")))
+        add(ToolButton(.scroll, symbol: "arrow.up.and.down.text.horizontal", hint: L("滚动长截图，向下或向右  L", "Scrolling capture, down or right  L"), caption: L("长图", "Scroll")))
         add(ToolButton(.record, symbol: "record.circle", hint: L("录制此区域  R", "Record this area  R"), caption: L("录屏", "Record")))
         add(ToolButton(.pin, symbol: "pin", hint: L("钉在屏幕上  P", "Pin to screen  P")))
         add(ToolButton(.save, symbol: "square.and.arrow.down", hint: L("另存为  ⌘S", "Save as  ⌘S")))

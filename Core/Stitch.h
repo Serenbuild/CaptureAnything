@@ -14,4 +14,7 @@ int sa_push(SAStitch *s, const uint8_t *bytes, size_t count);
 /* Transfers ownership to the caller. Dispose of the session after taking. */
 uint8_t *sa_take(SAStitch *s);
 void sa_free(SAStitch *s);
+/* Swaps rows and columns: in is w by h, out becomes h by w. Sideways captures are
+   turned on their side with it, joined as rows, and turned back. */
+void sa_transpose(const uint32_t *in, int w, int h, uint32_t *out);
 #endif

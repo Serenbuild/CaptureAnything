@@ -96,7 +96,17 @@ static void budget(void){
     assert(added==-2 && bytes<=limit && bytes>limit-950L*w*4);
     sa_free(s); free(buffer);
 }
+static void turning(void){
+    enum {w=131,h=67};
+    static uint32_t a[w*h],b[w*h],c[w*h];
+    for(int i=0;i<w*h;i++) a[i]=pixel(i,i/7);
+    sa_transpose(a,w,h,b);
+    for(int y=0;y<h;y++)for(int x=0;x<w;x++) assert(b[x*h+y]==a[y*w+x]);
+    sa_transpose(b,h,w,c);
+    assert(!memcmp(a,c,sizeof(a)));
+}
 int main(void){
+    turning();
     assert(!sa_new(0,0) && !sa_new(20000,2000) && !sa_new(5000,5000));
     SAStitch *s=sa_new(W,H);
     assert(sa_push(s,(uint8_t*)f,sizeof(f)-1)==-4);

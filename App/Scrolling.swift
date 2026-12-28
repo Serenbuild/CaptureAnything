@@ -37,7 +37,7 @@ final class StopSwitch {
                 // 只认硬件来的滚动；刚开始时残留的惯性也不算。
                 guard let raw = event.cgEvent, raw.getIntegerValueField(.eventSourceUnixProcessID) == 0,
                       raw.getIntegerValueField(.eventSourceUserData) != Self.marker,
-                      event.scrollingDeltaY != 0, ProcessInfo.processInfo.systemUptime - since > 0.4 else { return }
+                      event.scrollingDeltaY != 0 || event.scrollingDeltaX != 0, ProcessInfo.processInfo.systemUptime - since > 0.4 else { return }
             }
             // 热键没接住时的后备。
             if event.type == .keyDown && ![kVK_Escape, kVK_Space].contains(Int(event.keyCode)) { return }
@@ -48,7 +48,7 @@ final class StopSwitch {
 }
 
 
-/// 滚动长截图：可以自己用滚轮、触控板向下滚，也可以让它自动滚。
+/// 滚动长截图，向下或向右：可以自己用滚轮、触控板滚，也可以让它自动滚。
 final class Scrolling: NSObject {
     let screen: NSScreen
     let area: CGRect
@@ -56,6 +56,9 @@ final class Scrolling: NSObject {
     let guide: NSPanel
     let caption = NSTextField(labelWithString: "")
     let autoButton = NSButton()
+    /// 往哪边滚。接上第一段之后就不能再换。
+    let direction = NSSegmentedControl()
+    private(set) var sideways = false
     let queue = DispatchQueue(label: "com.serenbuild.CaptureAnything.scroll", qos: .userInitiated)
     var done: ((Result<CGImage,Error>?, Bool) -> Void)?
     /// 自动滚动要往别的应用发事件，需要辅助功能权限。
@@ -69,10 +72,11 @@ final class Scrolling: NSObject {
         CGWarpMouseCursorPosition(point)
         CGAssociateMouseAndMouseCursorPosition(1)
     }
-    /// 正数表示向页面下方滚动，单位是点。
-    var scroll: (CGFloat) -> Void = { points in
-        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                            wheel1: Int32(-points), wheel2: 0, wheel3: 0)
+    /// 正数表示往页面下方（横向时是右方）滚动，单位是点。
+    lazy var scroll: (CGFloat) -> Void = { [weak self] points in
+        let sideways = self?.sideways == true
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                            wheel1: sideways ? 0 : Int32(-points), wheel2: sideways ? Int32(-points) : 0, wheel3: 0)
         event?.setIntegerValueField(.eventSourceUserData, value: StopSwitch.marker)
         event?.post(tap: .cghidEventTap)
     }
@@ -84,8 +88,13 @@ final class Scrolling: NSObject {
 
     private(set) var auto = false
     private(set) var reachedBottom = false
+    /// 沿滚动方向已经接了多长。
     private(set) var rows = 0
+    /// 第一屏的长度；rows 比它大就是已经接上过。
+    private var base = 0
     private var stitcher: Joiner?
+    /// 换方向会重新开始，之前还没回来的画面作废。
+    private var attempt = 0
     private var speed = Scrolling.pace
     private var ticker: Timer?
     private var lastTick = 0.0
@@ -109,13 +118,14 @@ final class Scrolling: NSObject {
         CGRect(x: screen.frame.minX+area.minX, y: screen.frame.maxY-area.maxY, width: area.width, height: area.height)
     }
 
-    init(screen: NSScreen, area: CGRect) {
+    /// turns 为 false 时不给换方向，引导里的练习只往下滚。
+    init(screen: NSScreen, area: CGRect, turns: Bool = true) {
         self.screen = screen
         self.area = area
         let frame = screen.frame
         let rect = CGRect(x: frame.minX+area.minX, y: frame.maxY-area.maxY, width: area.width, height: area.height)
         let safe = screen.visibleFrame
-        let width: CGFloat = 580
+        let extra: CGFloat = turns ? 134 : 0, width = 580 + extra
         let x = min(max(rect.midX - width/2, safe.minX+5), safe.maxX-width-5)
         let y = rect.minY > safe.minY+66 ? rect.minY-58 : min(safe.maxY-55, rect.maxY+8)
         hud = NSPanel(contentRect: NSRect(x: x, y: y, width: width, height: 46),
@@ -155,10 +165,24 @@ final class Scrolling: NSObject {
             button.frame = NSRect(x: x, y: 7, width: width, height: 32)
             bar.addSubview(button)
         }
-        place(autoButton, L("自动滚动", "Auto scroll"), #selector(toggleAuto), 272, 96)
-        place(NSButton(), L("取消", "Cancel"), #selector(discard), 372, 62)
-        place(NSButton(), L("编辑", "Edit"), #selector(finishAndEdit), 436, 62)
-        place(NSButton(), L("完成", "Done"), #selector(finish), 500, 74)
+        if turns {
+            direction.segmentCount = 2
+            direction.trackingMode = .selectOne
+            for (i, title) in [L("↓ 向下", "↓ Down"), L("→ 向右", "→ Right")].enumerated() {
+                direction.setLabel(title, forSegment: i)
+                direction.setWidth(62, forSegment: i)
+            }
+            direction.selectedSegment = 0
+            direction.target = self
+            direction.action = #selector(turn)
+            direction.sizeToFit()
+            direction.setFrameOrigin(NSPoint(x: 272, y: (46 - direction.frame.height)/2))
+            bar.addSubview(direction)
+        }
+        place(autoButton, L("自动滚动", "Auto scroll"), #selector(toggleAuto), 272 + extra, 96)
+        place(NSButton(), L("取消", "Cancel"), #selector(discard), 372 + extra, 62)
+        place(NSButton(), L("编辑", "Edit"), #selector(finishAndEdit), 436 + extra, 62)
+        place(NSButton(), L("完成", "Done"), #selector(finish), 500 + extra, 74)
     }
 
     func start() {
@@ -166,6 +190,31 @@ final class Scrolling: NSObject {
             guide.orderFrontRegardless()
             hud.orderFrontRegardless()
         }
+        begin()
+    }
+
+    /// 横向和竖向说法不同的地方。
+    private func way(_ down: String, _ right: String) -> String { sideways ? right : down }
+    private var turnable: Bool { !closed && !stopping && !auto && rows <= base }
+
+    @objc func turn() {
+        let next = direction.selectedSegment == 1
+        guard next != sideways else { return }
+        guard turnable else { direction.selectedSegment = sideways ? 1 : 0; return }
+        sideways = next
+        reachedBottom = false
+        accepting = true
+        autoButton.title = L("自动滚动", "Auto scroll")
+        begin()
+    }
+
+    /// 取第一屏，从这里开始接。
+    private func begin() {
+        attempt += 1
+        let mine = attempt
+        stitcher = nil
+        rows = 0
+        base = 0
         Task { @MainActor in
             do {
                 if self.grab == nil {
@@ -176,16 +225,18 @@ final class Scrolling: NSObject {
                     let area = self.area
                     self.grab = { try await source.capture(area) }
                 }
-                guard !self.closed, let grab = self.grab else { return }
+                guard !self.closed, mine == self.attempt, let grab = self.grab else { return }
                 let first = try await grab()
-                let joiner = try Joiner(first)
+                guard !self.closed, mine == self.attempt else { return }
+                let joiner = try Joiner(first, sideways: self.sideways)
                 self.stitcher = joiner
                 self.rows = joiner.rows
+                self.base = joiner.rows
                 self.lastGood = Date()
-                self.say(L("向下滚动，或点「自动滚动」", "Scroll down, or click Auto scroll"))
+                if !self.auto { self.say(self.way(L("向下滚动，或点「自动滚动」", "Scroll down, or click Auto scroll"), L("向右滚动，或点「自动滚动」", "Scroll right, or click Auto scroll"))) }
                 if self.stopping { self.deliver() } else { self.schedule() }
             } catch {
-                self.close(.failure(error))
+                if mine == self.attempt { self.close(.failure(error)) }
             }
         }
     }
@@ -200,6 +251,7 @@ final class Scrolling: NSObject {
         }
         guard !closed, !stopping else { return }
         auto = true
+        direction.isEnabled = false
         reachedBottom = false
         accepting = true
         failures = 0
@@ -248,7 +300,7 @@ final class Scrolling: NSObject {
     func resume(granted: Bool) {
         suspended = false
         lastGood = Date()
-        say(granted ? L("权限已开启，再点「自动滚动」", "Allowed · Click Auto scroll again") : L("向下滚动即可", "Just scroll down"))
+        say(granted ? L("权限已开启，再点「自动滚动」", "Allowed · Click Auto scroll again") : way(L("向下滚动即可", "Just scroll down"), L("向右滚动即可", "Just scroll right")))
         if !busy { sample() }
     }
 
@@ -264,6 +316,7 @@ final class Scrolling: NSObject {
         ticker = nil
         if auto { arm(false) }
         auto = false
+        direction.isEnabled = turnable
     }
 
     private func say(_ text: String, warning: Bool = false) {
@@ -297,19 +350,27 @@ final class Scrolling: NSObject {
                 self.queue.async(execute: DispatchWorkItem { [weak self] in
                     let status = stitcher.push(frame)
                     let total = stitcher.rows
-                    DispatchQueue.main.async { self?.received(status, rows: total, at: at) }
+                    DispatchQueue.main.async { self?.received(status, rows: total, at: at, from: stitcher) }
                 })
             } catch {
                 self.busy = false
+                if stitcher !== self.stitcher { self.stale(); return }
                 if !self.closed { self.halt(L("采集失败，已保留上次结果", "Capture failed · Result kept")) }
             }
         }
     }
 
-    private func received(_ status: Int, rows total: Int, at position: CGFloat) {
+    /// 换方向之前取的画面，不算数。
+    private func stale() {
+        if stopping { if stitcher != nil { deliver() } } else { schedule() }
+    }
+
+    private func received(_ status: Int, rows total: Int, at position: CGFloat, from joiner: Joiner) {
         busy = false
         guard !closed else { return }
+        guard joiner === stitcher else { stale(); return }
         rows = total
+        direction.isEnabled = turnable
         switch status {
         case 1...:
             failures = 0
@@ -317,15 +378,15 @@ final class Scrolling: NSObject {
             anchor = position
             lastGood = Date()
             lastGain = Date()
-            say(auto ? L("滚动中 · Esc 暂停 · \(total) px", "Scrolling · Esc pauses · \(total) px") : L("已拼接 \(total) px · 继续向下", "Stitched \(total) px · Keep going"))
+            say(auto ? L("滚动中 · Esc 暂停 · \(total) px", "Scrolling · Esc pauses · \(total) px") : way(L("已拼接 \(total) px · 继续向下", "Stitched \(total) px · Keep going"), L("已拼接 \(total) px · 继续向右", "Stitched \(total) px · Keep going")))
         case 0:
             failures = 0
             // 一直在滚、画面却找不到位移，多半是到底了；也可能是内容太淡或太窄认不出，所以不把话说死。
             if auto && Date().timeIntervalSince(lastGain) > 1.8 && posted - anchor > 200 {
                 reachedBottom = true
-                pauseAuto(L("看起来到底了 · \(total) px，点完成", "Likely the end · \(total) px · Click Done"))
+                pauseAuto(way(L("看起来到底了 · \(total) px，点完成", "Likely the end · \(total) px · Click Done"), L("看起来到头了 · \(total) px，点完成", "Likely the end · \(total) px · Click Done")))
             }
-        case -2: halt(L("已达高度上限，请点完成", "Height limit reached · Click Done")); return
+        case -2: halt(way(L("已达高度上限，请点完成", "Height limit reached · Click Done"), L("已达宽度上限，请点完成", "Width limit reached · Click Done"))); return
         case -4: halt(L("画面尺寸变化，已停止采集", "Stopped · The size changed")); return
         case -5: halt(L("内存不足，已停止采集", "Stopped · Not enough memory")); return
         default:
@@ -336,7 +397,7 @@ final class Scrolling: NSObject {
                     if failures >= 6 { recover() }
                 }
             } else {
-                say(status == -3 ? L("请向下滚回刚才的位置", "Scroll back to where you were") : L("没接上，往回滚一点再慢些", "Gap · Scroll back, then go slower"), warning: true)
+                say(status == -3 ? way(L("请向下滚回刚才的位置", "Scroll back to where you were"), L("请向右滚回刚才的位置", "Scroll back to where you were")) : L("没接上，往回滚一点再慢些", "Gap · Scroll back, then go slower"), warning: true)
             }
         }
         if stopping { deliver() } else { schedule() }

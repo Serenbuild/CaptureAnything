@@ -188,6 +188,7 @@ func checkOverlay() throws {
     try checkDesign()
     try checkTextResult()
     try checkScrolling()
+    try checkScrolling(sideways: true)
     try checkAnnotations()
     try checkLiveText()
     try checkDoubleClick()
@@ -834,6 +835,7 @@ func checkDesign() throws {
     Prefs.defaults = Theme.store
     Prefs.folder = "/Volumes/很长的移动硬盘名字/Work/Projects/2026/Screenshots/CaptureAnything"
     Store.root = URL(fileURLWithPath: Prefs.folder!, isDirectory: true)
+    root.layoutSubtreeIfNeeded()   // 不渲染时没人触发布局，点击位置会按旧窗口大小算
     library.settings.scroll(CGPoint(x: 0, y: SettingsPage.height))
     try render("settings-folder-missing.png")
     Store.root = usual.deletingLastPathComponent().appendingPathComponent("一个名字很长的文件夹/CaptureAnything")
@@ -970,7 +972,8 @@ func checkTextResult() throws {
 }
 
 // 长截图：用带吸顶导航和固定侧栏的模拟页面走一遍自动滚动。
-func checkScrolling() throws {
+// sideways 时把同一张页面转置过来，走横向。
+func checkScrolling(sideways: Bool = false) throws {
     let width = 480, height = 600, header = 90, side = 110, total = 2400
     let page = bitmap(width, total)!
     var seed: UInt64 = 11
@@ -1001,7 +1004,7 @@ func checkScrolling() throws {
         c.setFillColor(CGColor(red: 0.1, green: 0.2, blue: 0.4, alpha: 1))
         c.fill(CGRect(x: 0, y: height - header, width: width, height: header))
         c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(x: 30, y: height - 55, width: 200, height: 14))
-        return c.makeImage()!
+        return sideways ? transposed(c.makeImage()!) : c.makeImage()!
     }
     func wait(_ what: String, _ done: () -> Bool) {
         let limit = Date().addingTimeInterval(30)
@@ -1011,7 +1014,7 @@ func checkScrolling() throws {
         precondition(done(), what)
     }
     let screen = NSScreen.main!
-    let area = CGRect(x: 100, y: 100, width: CGFloat(width), height: CGFloat(height))
+    let area = CGRect(x: 100, y: 100, width: CGFloat(sideways ? height : width), height: CGFloat(sideways ? width : height))
     let session = Scrolling(screen: screen, area: area)
     session.shows = false
     session.grab = { viewport() }
@@ -1030,7 +1033,21 @@ func checkScrolling() throws {
     var output: CGImage?
     session.done = { result, _ in if case .success(let image)? = result { output = image } }
     session.start()
+    func turn(_ right: Bool) { session.direction.selectedSegment = right ? 1 : 0; session.turn() }
+    if sideways {
+        wait("first frame, downwards") { session.rows == width }
+        // 来回换几次，只认最后一次；正在路上的画面不能混进来。
+        turn(true); turn(false); turn(true)
+        precondition(session.sideways, "turned")
+    }
     wait("first frame") { session.rows == height }
+    precondition(session.caption.stringValue.contains(sideways ? "向右" : "向下"), "says which way")
+    if let folder = ProcessInfo.processInfo.environment["CAPTURE_RENDER_DIR"], let view = session.hud.contentView,
+       let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent(sideways ? "scroll-right.png" : "scroll-down.png"))
+    }
 
     session.toggleAuto()
     precondition(asked && !session.auto && offset == 0, "asks for permission before posting events")
@@ -1041,6 +1058,8 @@ func checkScrolling() throws {
     wait("first rows") { session.rows > height + 60 }
     session.interrupt()
     precondition(!session.auto && !armed && session.autoButton.title == L("继续", "Resume"), "can be stopped at any moment")
+    turn(!sideways)
+    precondition(session.sideways == sideways && !session.direction.isEnabled, "no turning once something has been joined")
     let held = offset
     RunLoop.current.run(until: Date().addingTimeInterval(0.3))
     precondition(offset == held, "nothing moves once stopped")
@@ -1058,6 +1077,10 @@ func checkScrolling() throws {
     precondition(offset == bottom && session.rows == total + header, "every row is captured once")
     session.finish()
     wait("result delivered") { output != nil }
+    if sideways {
+        precondition(output!.width == total + header && output!.height == width, "wide screenshot size")
+        output = transposed(output!)
+    }
     precondition(output!.width == width && output!.height == total + header, "long screenshot size")
     // 正文部分应与原页面逐像素一致（侧栏除外）。
     let expected = content.cropping(to: CGRect(x: side, y: 0, width: width - side, height: total))!
@@ -1069,7 +1092,8 @@ func checkScrolling() throws {
                                          count: c.bytesPerRow * image.height))
     }
     precondition(bytes(expected) == bytes(actual), "stitched content matches the page")
-    print("PASS: long screenshot, sticky header and sidebar, auto and manual scrolling")
+    print(sideways ? "PASS: wide screenshot, frozen column, changing direction, auto and manual scrolling"
+                   : "PASS: long screenshot, sticky header and sidebar, auto and manual scrolling")
 }
 
 // 标注画完后移动、缩放、改字：直接给画布发鼠标事件。

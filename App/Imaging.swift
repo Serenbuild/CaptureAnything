@@ -9,7 +9,7 @@ enum CaptureError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .screen: return L("找不到所选显示器，请重新框选。", "That display is gone. Please frame the area again.")
-        case .size: return L("长截图选区至少 96 × 128 像素，最多 1600 万像素。请调整选区。", "A scrolling capture needs at least 96 × 128 pixels and at most 16 million. Adjust the selection.")
+        case .size: return L("长截图选区每边至少 128 像素，最多 1600 万像素。请调整选区。", "A scrolling capture needs at least 128 pixels each way and at most 16 million. Adjust the selection.")
         case .bitmap: return L("无法生成图像，请缩小选区后重试。", "Couldn't create the image. Try a smaller area.")
         case .text: return L("没有识别到文字，剪贴板保持不变。", "No text found. The clipboard is unchanged.")
         case .recording: return L("录屏没有生成可用文件，请重试。", "The recording produced no usable file. Please try again.")
@@ -82,19 +82,25 @@ func flattened(_ image: CGImage, paint: ((CGSize) -> Void)? = nil) throws -> CGI
     return result
 }
 
+/// 把连续几屏接成一张。横向时把画面转置，按同样的办法逐行比对，最后再转回来。
 final class Joiner {
     let handle: OpaquePointer
     let width: Int
     let height: Int
     let context: CGContext
+    let sideways: Bool
+    private var turned = [UInt32]()
+    /// 沿滚动方向已经接了多长：竖向是高，横向是宽。
     var rows: Int { Int(sa_height(handle)) }
-    init(_ image: CGImage) throws {
+    init(_ image: CGImage, sideways: Bool = false) throws {
         width = image.width
         height = image.height
-        guard let h = sa_new(Int32(width), Int32(height)) else { throw CaptureError.size }
+        self.sideways = sideways
+        guard let h = sideways ? sa_new(Int32(height), Int32(width)) : sa_new(Int32(width), Int32(height)) else { throw CaptureError.size }
         guard let c = bitmap(width, height) else { sa_free(h); throw CaptureError.bitmap }
         handle = h
         context = c
+        if sideways { turned = [UInt32](repeating: 0, count: width * height) }
         guard push(image) > 0 else { throw CaptureError.bitmap }
     }
     deinit { sa_free(handle) }
@@ -102,16 +108,31 @@ final class Joiner {
     func push(_ frame: CGImage) -> Int {
         guard frame.width == width, frame.height == height, let data = context.data else { return -4 }
         context.draw(frame, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return Int(sa_push(handle, data.assumingMemoryBound(to: UInt8.self), width * height * 4))
+        let count = width * height * 4
+        guard sideways else { return Int(sa_push(handle, data.assumingMemoryBound(to: UInt8.self), count)) }
+        return turned.withUnsafeMutableBufferPointer { out in
+            sa_transpose(data.assumingMemoryBound(to: UInt32.self), Int32(width), Int32(height), out.baseAddress!)
+            return out.withMemoryRebound(to: UInt8.self) { Int(sa_push(handle, $0.baseAddress!, count)) }
+        }
     }
 
     func finish() throws -> CGImage {
         let total = rows
-        guard let pixels = sa_take(handle) else { throw CaptureError.bitmap }
-        let bytes = Data(bytesNoCopy: pixels, count: width * total * 4, deallocator: .free)
+        guard var pixels = sa_take(handle) else { throw CaptureError.bitmap }
+        let wide = sideways ? total : width, high = sideways ? height : total
+        if sideways {
+            turned = []
+            guard let back = malloc(wide * high * 4) else { free(pixels); throw CaptureError.bitmap }
+            pixels.withMemoryRebound(to: UInt32.self, capacity: wide * high) {
+                sa_transpose($0, Int32(high), Int32(wide), back.assumingMemoryBound(to: UInt32.self))
+            }
+            free(pixels)
+            pixels = back.assumingMemoryBound(to: UInt8.self)
+        }
+        let bytes = Data(bytesNoCopy: pixels, count: wide * high * 4, deallocator: .free)
         guard let provider = CGDataProvider(data: bytes as CFData),
-              let image = CGImage(width: width, height: total, bitsPerComponent: 8, bitsPerPixel: 32,
-                                  bytesPerRow: width * 4, space: rgb, bitmapInfo: pixelInfo,
+              let image = CGImage(width: wide, height: high, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: wide * 4, space: rgb, bitmapInfo: pixelInfo,
                                   provider: provider, decode: nil, shouldInterpolate: false,
                                   intent: .defaultIntent) else { throw CaptureError.bitmap }
         return image
@@ -129,7 +150,73 @@ enum TextReader {
         var height: CGFloat { rect.height }
     }
 
+    /// 又宽又扁的图（多半是横向长图）整张交给系统识别，小字会大片漏掉，所以左右也分块。
+    /// 实测 11 点的字在 2800 像素宽的块里漏一半以上，1800 以内基本不漏。
+    static let column = 1200, overlap = 300
+    private static func flat(_ image: CGImage) -> Bool {
+        image.width > 6400 || (image.width > 2000 && image.width*2 > image.height*5)
+    }
+
     static func lines(_ image: CGImage, characters: Bool = false) throws -> [Line] {
+        guard flat(image) else { return try strip(image, characters: characters) }
+        var lines = [Line](), seam = [CGRect]()
+        for start in stride(from: 0, to: image.width, by: column) {
+            let x = max(0, start - overlap), end = min(start + column, image.width)
+            guard let part = image.cropping(to: CGRect(x: x, y: 0, width: min(image.width, end + overlap) - x,
+                                                       height: image.height)) else { throw CaptureError.bitmap }
+            let found: [Line]
+            do { found = try strip(part, characters: true) } catch CaptureError.text { seam = []; continue }
+            var next = [CGRect]()
+            let whole = CGFloat(2*overlap)
+            for line in found {
+                // 重叠的地方两块都会认，而且各有认漏的时候：任何一块认出来就留下，再按位置去掉重复的。
+                var kept: Line?
+                for word in words(line) {
+                    let rect = word.rect.offsetBy(dx: CGFloat(x), dy: 0), near = rect.height/2
+                    // 贴着块边的词可能被切掉一截，旁边那块里是完整的。
+                    let cut = (start > 0 && word.rect.minX < near)
+                        || (end < image.width && word.rect.maxX > CGFloat(part.width) - near)
+                    if (cut && rect.width < whole - rect.height) || seam.contains(where: { same($0, rect) }) {
+                        if let done = kept { lines.append(done); kept = nil }
+                        continue
+                    }
+                    if rect.maxX > CGFloat(end - overlap) { next.append(rect) }
+                    let gap = kept.map { $0.text.isEmpty || !word.spaced ? "" : " " } ?? ""
+                    kept = Line(text: (kept?.text ?? "") + gap + word.text, rect: kept?.rect.union(rect) ?? rect,
+                                boxes: (kept?.boxes ?? []) + (gap.isEmpty ? [] : [.zero])
+                                    + word.boxes.map { $0.isEmpty ? .zero : $0.offsetBy(dx: CGFloat(x), dy: 0) })
+                }
+                if let kept { lines.append(kept) }
+            }
+            seam = next
+        }
+        guard !lines.isEmpty else { throw CaptureError.text }
+        return lines
+    }
+    /// 右边那块里的 b 是不是左边已经有的 a；比 a 多出一截的不算。
+    private static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        let common = a.intersection(b)
+        return !common.isNull && b.maxX < a.maxX + b.height && common.width > 0.5*min(a.width, b.width) && common.height > 0.4*min(a.height, b.height)
+    }
+    /// 一行拆成词：连着的西文和数字算一个，中日韩文字逐字算。
+    private static func words(_ line: Line) -> [(text: String, rect: CGRect, boxes: [CGRect], spaced: Bool)] {
+        let text = Array(line.text), cells = LiveText.spread(line.boxes, text, in: line.rect)
+        var out = [(text: String, rect: CGRect, boxes: [CGRect], spaced: Bool)](), spaced = false, joins = false
+        for (i, c) in text.enumerated() {
+            if c == " " { spaced = true; joins = false; continue }
+            let latin = c.isASCII
+            if latin && joins {
+                out[out.count-1].text.append(c)
+                out[out.count-1].rect = out[out.count-1].rect.union(cells[i])
+                out[out.count-1].boxes.append(line.boxes[i])
+            } else { out.append((String(c), cells[i], [line.boxes[i]], spaced)) }
+            spaced = false
+            joins = latin
+        }
+        return out
+    }
+
+    private static func strip(_ image: CGImage, characters: Bool) throws -> [Line] {
         var lines = [Line]()
         // Keep only lines whose center falls in the current tile's core.
         for start in stride(from: 0, to: image.height, by: 1800) {

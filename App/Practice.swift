@@ -318,7 +318,7 @@ final class Practice: NSView {
         guard let window, let screen = window.screen ?? NSScreen.main else { return }
         let place = window.convertToScreen(convert(page.frame, to: nil))
         let session = Scrolling(screen: screen, area: CGRect(x: place.minX - screen.frame.minX, y: screen.frame.maxY - place.maxY,
-                                                             width: place.width, height: place.height))
+                                                             width: place.width, height: place.height), turns: false)
         session.shows = window.isVisible
         // 画面直接取自示例页面，不截屏。
         session.grab = { [weak self] in
