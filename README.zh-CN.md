@@ -25,7 +25,7 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 按芯片选安装包：`…-apple-silicon.dmg`（M 系列）或 `…-intel.dmg`（左上角苹果菜单「关于本机」里可查看芯片）。
 
-在 [Releases](https://github.com/Serenbuild/CaptureAnything/releases/latest) 页面下载对应芯片的 DMG，把应用拖入「应用程序」后打开；也可以自己[本地构建](#本地构建)。
+在 [Releases](https://github.com/Serenbuild/CaptureAnything/releases) 页面下载对应芯片的 DMG，把应用拖入「应用程序」后打开；也可以自己[本地构建](#本地构建)。
 
 安装包没有经过 Apple 公证，第一次打开会被系统拦下。macOS 15 及以上：先打开一次，再到「系统设置 → 隐私与安全性」点「仍要打开」。macOS 14：在「应用程序」里右键点应用，选「打开」。
 
@@ -49,11 +49,11 @@ Swift / AppKit、ScreenCaptureKit、Vision，常驻进程用 C。无第三方运
 
 菜单栏「关于 CaptureAnything」显示版本号，可手动检查更新。默认每天自动检查一次（可关闭），发现新版本只在菜单里多一行「更新到 x.y.z…」，不弹窗。安装前核对两样：GitHub 提供的 SHA-256，以及作者的 Ed25519 签名（公钥内置在应用里）。缺一样就不自动安装，改为打开下载页。旧版本移到废纸篓。
 
-更新读取本仓库的 GitHub Releases。安装包目前是临时签名，更新后系统会要求重新授权屏幕录制。
+更新读取本仓库的 GitHub Releases。应用内不会提示预发布版，现阶段的新预览版请到[发布页](https://github.com/Serenbuild/CaptureAnything/releases)下载。安装包目前是临时签名，更新后系统会要求重新授权屏幕录制。
 
-发布新版本：改 `App/Info.plist` 里的版本号和两份 README 顶部的版本徽标，提交后打同名 tag（如 `v0.8.0`）并推送，`release.yml` 会构建并创建草稿 Release。然后在自己的 Mac 上运行 `bash Scripts/publish.sh v0.8.0`：用私钥给两个 DMG 签名、上传签名并正式发布。
+发布新版本：改 `App/Info.plist` 里的版本号和两份 README 顶部的版本徽标，提交后打同名 tag（如 `v0.8.0`）并推送，`release.yml` 会构建并创建草稿 Release。然后在自己的 Mac 上运行 `bash Scripts/publish.sh v0.8.0`：用私钥给两个 DMG 签名、上传签名并正式发布。只发预发布版时不用签名，改为运行 `gh release edit v0.8.0 --draft=false --prerelease`。
 
-首次发布前先运行一次 `swift Scripts/updatekey.swift init`：私钥存在 `~/.captureanything-update-key`（请备份，不要提交，也不要放进 CI），公钥写进 `App/UpdateKey.swift`，需要提交。
+首次正式发布前先运行一次 `swift Scripts/updatekey.swift init`：私钥存在 `~/.captureanything-update-key`（请备份，不要提交，也不要放进 CI），公钥写进 `App/UpdateKey.swift`，需要提交。
 
 ## 框选
 

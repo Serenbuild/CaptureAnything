@@ -23,7 +23,7 @@ The interface is available in **English and Simplified Chinese**. It follows you
 
 ## Getting started
 
-Download the DMG for your chip from [Releases](https://github.com/Serenbuild/CaptureAnything/releases/latest) — `…-apple-silicon.dmg` (M series) or `…-intel.dmg` (see Apple menu → About This Mac) — and drag the app to Applications. You can also [build it from source](#build-from-source).
+Download the DMG for your chip from [Releases](https://github.com/Serenbuild/CaptureAnything/releases) — `…-apple-silicon.dmg` (M series) or `…-intel.dmg` (see Apple menu → About This Mac) — and drag the app to Applications. You can also [build it from source](#build-from-source).
 
 The app is not notarized by Apple, so macOS blocks the first launch. On macOS 15 or later, open it once, then click **Open Anyway** under System Settings → Privacy & Security. On macOS 14, right-click the app in Applications and choose **Open**.
 
@@ -112,11 +112,11 @@ About half of the idle memory is the AppKit cost of the menu bar icon. Without t
 
 **About CaptureAnything** in the menu bar shows the version and can check for updates. It also checks once a day by default (you can turn this off) and only adds an update item to the menu, with no pop-up. A download is installed only if it matches the SHA-256 published by GitHub and carries the author's Ed25519 signature, checked against a public key inside the app; otherwise the app opens the download page instead. The old version goes to the Trash.
 
-Updates are read from this repository's GitHub Releases. Because builds are ad hoc signed, you need to grant Screen Recording again after an update.
+Updates are read from this repository's GitHub Releases. Pre-releases are not offered in the app, so for now get new previews from the [releases page](https://github.com/Serenbuild/CaptureAnything/releases). Because builds are ad hoc signed, you need to grant Screen Recording again after an update.
 
-To publish a version: change the version in `App/Info.plist` and the preview badge in both READMEs, commit, then push a tag with the same number (such as `v0.8.0`). `release.yml` builds both DMGs and creates a draft Release. Then run `bash Scripts/publish.sh v0.8.0` on your own Mac: it signs both DMGs with your private key, uploads the signatures and publishes the draft.
+To publish a version: change the version in `App/Info.plist` and the preview badge in both READMEs, commit, then push a tag with the same number (such as `v0.8.0`). `release.yml` builds both DMGs and creates a draft Release. Then run `bash Scripts/publish.sh v0.8.0` on your own Mac: it signs both DMGs with your private key, uploads the signatures and publishes the draft. For a pre-release, skip the signing and run `gh release edit v0.8.0 --draft=false --prerelease` instead.
 
-Once, before the first release, run `swift Scripts/updatekey.swift init`. It keeps the private key in `~/.captureanything-update-key` (back it up; never commit it or store it in CI) and writes the public key to `App/UpdateKey.swift`, which you commit.
+Once, before the first full release, run `swift Scripts/updatekey.swift init`. It keeps the private key in `~/.captureanything-update-key` (back it up; never commit it or store it in CI) and writes the public key to `App/UpdateKey.swift`, which you commit.
 
 ## Build from source
 
