@@ -829,6 +829,29 @@ func checkDesign() throws {
     }
     library.window.setContentSize(library.window.minSize)
     try render("settings-min.png")
+    // 「存放位置」一行：路径很长、窗口最窄时，路径和两个按钮不能叠在一起。
+    let prefs = Prefs.defaults, usual = Store.root
+    Prefs.defaults = Theme.store
+    Prefs.folder = "/Volumes/很长的移动硬盘名字/Work/Projects/2026/Screenshots/CaptureAnything"
+    Store.root = URL(fileURLWithPath: Prefs.folder!, isDirectory: true)
+    library.settings.scroll(CGPoint(x: 0, y: SettingsPage.height))
+    try render("settings-folder-missing.png")
+    Store.root = usual.deletingLastPathComponent().appendingPathComponent("一个名字很长的文件夹/CaptureAnything")
+    try render("settings-folder.png")
+    var clicked = [String]()
+    let actions = (library.settings.chooseFolder, library.settings.resetFolder)
+    library.settings.chooseFolder = { clicked.append("choose") }
+    library.settings.resetFolder = { clicked.append("reset") }
+    library.settings.cacheDisplay(in: library.settings.bounds,
+                                  to: library.settings.bitmapImageRepForCachingDisplay(in: library.settings.bounds)!)
+    let line = SettingsPage.height - 20 - 308 + 3*44 + 22, edge = library.settings.bounds.width - 30
+    click(library.settings, CGPoint(x: edge - 30, y: line))
+    click(library.settings, CGPoint(x: edge - 90, y: line))
+    precondition(clicked == ["choose", "reset"], "change and reset are separate buttons: \(clicked)")
+    (library.settings.chooseFolder, library.settings.resetFolder) = actions
+    Prefs.folder = nil
+    Prefs.defaults = prefs; Store.root = usual
+    library.settings.scroll(.zero)
     library.settings.activate("frame:\(0x007aff)")
     precondition(Theme.frameColor.hex == 0x007aff, "preset frame colour")
     Theme.frameChoice = NSColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 1).hex

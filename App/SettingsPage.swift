@@ -5,12 +5,14 @@ import ServiceManagement
 final class SettingsPage: NSView {
     /// 快捷键卡片按行数伸缩，后面的区块跟着移动。
     private static let keysHeight = CGFloat(Hotkeys.actions.count) * 44 + 12
-    static let height: CGFloat = 924 + keysHeight
+    static let height: CGFloat = 968 + keysHeight
     let recorder = HotkeyRecorder()
     var guide: (() -> Void)?
     var about: (() -> Void)?
     var quit: (() -> Void)?
     var openFolder: (() -> Void)?
+    var chooseFolder: (() -> Void)?
+    var resetFolder: (() -> Void)?
     var permission: ((Permission) -> Void)?
     var notify: ((String) -> Void)?
     private var hits = [(id: String, rect: CGRect)]()
@@ -67,6 +69,8 @@ final class SettingsPage: NSView {
         case "ax":
             if Detect.elementsAllowed { openPrivacy(Permission.accessibility.pane) } else { permission?(.accessibility) }
         case "folder": openFolder?()
+        case "location": chooseFolder?()
+        case "location-reset": resetFolder?()
         case "guide": guide?()
         case "about": about?()
         case "quit": quit?()
@@ -193,13 +197,14 @@ final class SettingsPage: NSView {
         }
 
         header(L("权限与其他", "Permissions and More"), general.maxY + 28)
-        let other = CGRect(x: x, y: general.maxY + 46, width: w, height: 264)
+        let other = CGRect(x: x, y: general.maxY + 46, width: w, height: 308)
         card(other)
         let screen = CGPreflightScreenCaptureAccess(), ax = Detect.elementsAllowed
         let actions: [(String, String, String, String)] = [
             ("screen", L("屏幕录制权限", "Screen Recording"), L("截图和录屏必需", "Required for captures and recordings"), screen ? L("✓ 已开启", "✓ Allowed") : L("去授权 ›", "Allow ›")),
             ("ax", L("识别界面元素", "Detect UI elements"), L("需要辅助功能权限，可框到窗口里的内容块", "Pick parts of windows (Accessibility)"), ax ? L("✓ 已开启", "✓ Allowed") : L("去授权 ›", "Allow ›")),
             ("folder", L("截图文件夹", "Captures folder"), L("按月份存放的普通图片文件", "Ordinary image files, filed by month"), L("打开 ›", "Open ›")),
+            ("location", L("存放位置", "Save to"), "", L("更改 ›", "Change ›")),
             ("guide", L("使用引导", "Getting started"), L("重新看一遍上手步骤", "Walk through the basics again"), L("查看 ›", "View ›")),
             ("about", L("关于 CaptureAnything", "About CaptureAnything"), L("版本 \(Updater.current) · 检查更新", "Version \(Updater.current) · Check for updates"), L("查看 ›", "View ›")),
             ("quit", L("退出 CaptureAnything", "Quit CaptureAnything"), L("快捷键和菜单栏图标一起关闭", "Removes shortcuts and menu bar icon"), L("退出", "Quit")),
@@ -209,6 +214,17 @@ final class SettingsPage: NSView {
             Draw.text(item.3, r.maxX - 18, r.midY, 12,
                       item.3.hasPrefix("✓") ? ink.success : item.0 == "quit" ? ink.coral : ink.accent,
                       .semibold, right: true)
+            guard item.0 == "location" else { continue }
+            var end = r.maxX - 18 - Draw.width(item.3, 12, .semibold) - 16
+            if Prefs.folder != nil {
+                let reset = L("恢复默认", "Use Default"), rw = Draw.width(reset, 12, .semibold)
+                Draw.text(reset, end, r.midY, 12, ink.accent, .semibold, right: true)
+                hits.append(("location-reset", CGRect(x: end - rw - 8, y: r.minY + 8, width: rw + 16, height: 28)))
+                end -= rw + 16
+            }
+            let path = (Store.root.path as NSString).abbreviatingWithTildeInPath
+            Draw.text(Store.reachable ? path : L("⚠︎ 找不到 ", "⚠︎ Missing: ") + path, r.minX + 190, r.midY, 11,
+                      Store.reachable ? ink.quiet : ink.coral, width: end - r.minX - 190, clip: .byTruncatingMiddle)
         }
     }
 

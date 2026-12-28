@@ -21,6 +21,11 @@ enum Prefs {
         get { flag("textWindow", true) }
         set { defaults.set(newValue, forKey: "textWindow") }
     }
+    /// 用户自己选的截图文件夹；没选过就是 nil，用默认位置。
+    static var folder: String? {
+        get { defaults.string(forKey: "folder") }
+        set { defaults.set(newValue, forKey: "folder") }
+    }
 }
 
 /// 截图库就是一个普通文件夹（按月分子目录），不建数据库，访达里也能直接整理。
@@ -37,10 +42,40 @@ enum Store {
         var name: String { url.deletingPathExtension().lastPathComponent }
     }
 
-    static var root = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("CaptureAnything", isDirectory: true)
+    /// 默认位置：「图片」里的 CaptureAnything。
+    static var standard = place(in: FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0])
+    static var root = Prefs.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? standard
+
+    /// 选中的文件夹里再放一层 CaptureAnything：选了桌面或照片目录时，截图库不会把别的图片也列进来。
+    static func place(in folder: URL) -> URL {
+        folder.lastPathComponent.lowercased() == "captureanything" ? folder
+            : folder.appendingPathComponent("CaptureAnything", isDirectory: true)
+    }
+
+    /// 换存放位置，nil 是恢复默认。先试写一次，写不进去就报错，位置不变。已有的文件不动。
+    static func use(_ folder: URL?) throws {
+        let next = folder.map { place(in: $0.standardizedFileURL) } ?? standard
+        try prepare(next)
+        let probe = next.appendingPathComponent(".\(UUID().uuidString)")
+        try Data().write(to: probe)
+        try? FileManager.default.removeItem(at: probe)
+        Prefs.folder = next.path == standard.path ? nil : next.path
+        root = next
+    }
+
+    /// 自选的文件夹可能被删掉、改名，或者在一块没插上的硬盘里。
+    static var reachable: Bool { reachable(root) }
+    private static func reachable(_ folder: URL) -> Bool {
+        folder.path == standard.path || FileManager.default.fileExists(atPath: folder.deletingLastPathComponent().path)
+    }
+    /// 上一级不在了就报错，不去凭空重建一条旧路径。
+    static func prepare(_ folder: URL = root) throws {
+        guard reachable(folder) else { throw CaptureError.folder }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
 
     static func destination(app: String, tag: String = "", ext: String, date: Date = Date()) throws -> URL {
+        try prepare()
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM"

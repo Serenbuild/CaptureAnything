@@ -79,7 +79,7 @@ Sticky headers and fixed footers are kept only once. A fixed sidebar may repeat,
 
 ## Library
 
-Files live in `~/Pictures/CaptureAnything/YYYY-MM/`, named with the time and the source app; there is no database. The library can search by name, filter by type, rename, drag to other apps, export GIF and move files to the Trash.
+Files live in `~/Pictures/CaptureAnything/YYYY-MM/`, named with the time and the source app; there is no database. To keep them somewhere else, choose **Settings → Save to**: captures then go in a `CaptureAnything` folder inside the one you pick, and earlier files stay where they were. If that folder goes missing, for example on an unplugged drive, the app says so instead of saving elsewhere. The library can search by name, filter by type, rename, drag to other apps, export GIF and move files to the Trash.
 
 If you would rather not keep screenshots, turn off automatic saving in settings. Recordings are always written to this folder.
 
@@ -98,7 +98,7 @@ Records the selected area to H.264 MP4 at 30 frames per second. The file is on t
 - To hide account numbers, IDs or passwords, use the **solid mask**. Pixelation only lowers the resolution.
 - Auto mask (M) covers mainland China mobile numbers, some Chinese ID numbers, long numbers, email addresses, IPv4 addresses and labelled fields, including forms with the value in a column further right. Click a box to exclude it, press Return to confirm. It cannot find everything: handle photos, faces, QR codes and signatures yourself.
 - Text recognition reads the current image including your annotations, so masked content is not read. It does not mask anything by itself.
-- The clipboard is written with `currentHostOnly`. Clipboard managers and other local apps may still record it. If `~/Pictures` syncs to a cloud service, so do your screenshots.
+- The clipboard is written with `currentHostOnly`. Clipboard managers and other local apps may still record it. If the folder you save to (`~/Pictures` by default) syncs to a cloud service, so do your screenshots.
 
 ## Resource use
 

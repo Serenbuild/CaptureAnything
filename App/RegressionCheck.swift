@@ -63,8 +63,9 @@ func checkRegressions() throws {
     try checkReplacedFile()
     try checkMaskColumns()
     try checkLibraryFiles()
+    try checkFolder()
     checkOfficialLinks()
-    print("PASS: recording fragments, GIF export after closing, unsaved editor, mask warning, distant form fields, library files, release links")
+    print("PASS: recording fragments, GIF export after closing, unsaved editor, mask warning, distant form fields, library files, captures folder, release links")
     print("PASS: selection locked while masking, held keys, interrupted capture, clipboard order, private notices, replaced files")
 }
 
@@ -440,6 +441,62 @@ private func checkLibraryFiles() throws {
     try FileManager.default.removeItem(at: renamed!)
     library.perform(NSSelectorFromString("trash"))
     requireTest(message.contains("没能"), "a failed deletion is reported: \(message)")
+    library.window.close()
+}
+
+// 自选存放位置：换过去、记住、恢复默认；文件夹不在或写不进去时要报错，不能悄悄换地方。
+private func checkFolder() throws {
+    let files = FileManager.default, base = try temporary("folder"), root = Store.root, standard = Store.standard
+    Store.standard = base.appendingPathComponent("Pictures/CaptureAnything", isDirectory: true)
+    Store.root = Store.standard
+    defer { Store.standard = standard; Store.root = root; Prefs.folder = nil; try? files.removeItem(at: base) }
+    let chosen = base.appendingPathComponent("我的 截图", isDirectory: true)
+    try files.createDirectory(at: chosen, withIntermediateDirectories: true)
+    let picture = try png(plain(200, 200))
+    try picture.write(to: chosen.appendingPathComponent("family.png"))
+    let old = try Store.save(picture, app: "Before")
+
+    let library = Library(), app = App()
+    app.exitsWhenIdle = false
+    var message = ""
+    library.notify = { message = $0 }
+    library.relocate(chosen)
+    let expected = chosen.appendingPathComponent("CaptureAnything")
+    requireTest(Store.root.path == expected.path && Prefs.folder == expected.path, "the choice is used and remembered: \(Store.root.path)")
+    requireTest(library.shown.isEmpty && files.fileExists(atPath: old.path) && message.contains("原来的文件夹"),
+                "other pictures stay out, earlier captures stay put: \(message)")
+    requireTest(try files.contentsOfDirectory(atPath: expected.path).isEmpty, "the write test leaves nothing behind")
+    let new = try Store.save(picture, app: "After")
+    requireTest(new.path.hasPrefix(expected.path + "/") && Store.list().count == 1, "captures go to the new folder")
+    library.relocate(expected)
+    requireTest(Store.root.path == expected.path, "choosing the folder itself does not nest another")
+
+    // 写不进去：位置不变。
+    let locked = base.appendingPathComponent("locked", isDirectory: true)
+    try files.createDirectory(at: locked, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o500])
+    library.relocate(locked)
+    requireTest(Store.root.path == expected.path && Prefs.folder == expected.path && message.contains("没能"),
+                "an unwritable folder is refused: \(message)")
+
+    // 文件夹被移走（或硬盘拔掉）：报错，不重建旧路径；图仍进剪贴板，并说明没存成。
+    let away = base.appendingPathComponent("away")
+    try files.moveItem(at: chosen, to: away)
+    var failed = false
+    do { try Store.save(picture, app: "Lost") } catch CaptureError.folder { failed = true }
+    requireTest(failed && !Store.reachable && !files.fileExists(atPath: chosen.path), "a missing folder is reported, not recreated")
+    clipboard.clearContents()
+    app.deliver(plain(320, 200), app: "Lost")
+    wait("copy finishes") { app.activity.running == 0 }
+    let toast = (app.toast?.contentView?.subviews.first as? NSTextField)?.stringValue ?? ""
+    requireTest(clipboardSize() == "320x200" && toast.contains("找不到截图文件夹"), "copied, and the failure is shown: \(toast)")
+    try files.moveItem(at: away, to: chosen)
+    requireTest(Store.reachable && Store.list().count == 1, "it works again once the folder is back")
+
+    library.relocate(nil)
+    requireTest(Store.root.path == Store.standard.path && Prefs.folder == nil && library.shown.count == 1,
+                "back to the default, where the earlier capture still is")
+    library.relocate(Store.standard.deletingLastPathComponent())
+    requireTest(Prefs.folder == nil, "choosing the default place by hand is the default")
     library.window.close()
 }
 

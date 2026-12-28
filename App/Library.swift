@@ -290,10 +290,12 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
             guard let self else { return }
             if self.showingSettings { self.showLibrary() } else { self.showSettings() }
         }
-        settings.openFolder = {
-            try? FileManager.default.createDirectory(at: Store.root, withIntermediateDirectories: true)
-            NSWorkspace.shared.open(Store.root)
+        settings.openFolder = { [weak self] in
+            do { try Store.prepare(); NSWorkspace.shared.open(Store.root) }
+            catch { self?.notify?(error.localizedDescription) }
         }
+        settings.chooseFolder = { [weak self] in self?.chooseFolder() }
+        settings.resetFolder = { [weak self] in self?.relocate(nil) }
         settings.notify = { [weak self] in self?.notify?($0) }
 
         for v: NSView in [page, sidebar, search, scroll, settingsScroll, done] { root.addSubview(v) }
@@ -379,6 +381,34 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         apply()
     }
 
+    private func chooseFolder() {
+        guard window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = Store.root.deletingLastPathComponent()
+        panel.message = L("截图和录屏会存进所选文件夹里的 CaptureAnything 文件夹", "Captures go in a CaptureAnything folder inside the one you choose")
+        panel.prompt = L("存到这里", "Save Here")
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK, let folder = panel.url { self?.relocate(folder) }
+        }
+    }
+
+    /// 换存放位置，nil 是恢复默认。之前的文件留在原处，要告诉用户，免得以为丢了。
+    func relocate(_ folder: URL?) {
+        let old = Store.root, left = !Store.list().isEmpty
+        do { try Store.use(folder) } catch {
+            notify?(L("没能换到这个文件夹：\(error.localizedDescription)", "Couldn't use that folder: \(error.localizedDescription)"))
+            return
+        }
+        reload()
+        settings.needsDisplay = true
+        let path = (Store.root.path as NSString).abbreviatingWithTildeInPath
+        notify?(L("以后存到 \(path)", "Now saving to \(path)")
+            + (left && old.path != Store.root.path ? L(" · 之前的还在原来的文件夹里", " · Earlier captures stay where they were") : ""))
+    }
+
     func reload() {
         all = Store.list()
         apply()
@@ -415,6 +445,9 @@ final class Library: NSObject, NSWindowDelegate, NSCollectionViewDataSource, NSC
         if !taken.isEmpty {
             let names = taken.joined(separator: L("、", ", "))
             page.footer = L("⚠︎ 快捷键被占用：\(names)    ", "⚠︎ Shortcut already in use: \(names)    ") + page.footer
+        }
+        if !Store.reachable {
+            page.footer = L("⚠︎ 找不到截图文件夹，到设置里看看存放位置    ", "⚠︎ Captures folder missing. Check Save to in Settings    ") + page.footer
         }
         search.isHidden = showingSettings
         scroll.isHidden = showingSettings

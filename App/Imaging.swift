@@ -5,7 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum CaptureError: LocalizedError {
-    case screen, size, bitmap, text, recording, gifLength
+    case screen, size, bitmap, text, recording, gifLength, folder
     var errorDescription: String? {
         switch self {
         case .screen: return L("找不到所选显示器，请重新框选。", "That display is gone. Please frame the area again.")
@@ -14,6 +14,7 @@ enum CaptureError: LocalizedError {
         case .text: return L("没有识别到文字，剪贴板保持不变。", "No text found. The clipboard is unchanged.")
         case .recording: return L("录屏没有生成可用文件，请重试。", "The recording produced no usable file. Please try again.")
         case .gifLength: return L("GIF 只支持 60 秒以内的录屏。", "GIF export is limited to recordings of 60 seconds.")
+        case .folder: return L("找不到截图文件夹，请到设置里重新选一个。", "The captures folder is missing. Choose another in Settings.")
         }
     }
 }

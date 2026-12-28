@@ -114,10 +114,11 @@ enum Draw {
 
     /// 在翻转坐标里按垂直中线排字。right 为 true 时 x 是右边界。
     static func text(_ text: String, _ x: CGFloat, _ center: CGFloat, _ size: CGFloat, _ color: NSColor,
-                     _ weight: NSFont.Weight = .regular, width limit: CGFloat = 999, right: Bool = false) {
+                     _ weight: NSFont.Weight = .regular, width limit: CGFloat = 999, right: Bool = false,
+                     clip: NSLineBreakMode = .byTruncatingTail) {
         guard !text.isEmpty, limit > 0 else { return }
         let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
+        style.lineBreakMode = clip
         let attributes: [NSAttributedString.Key: Any] = [.font: font(size, weight), .foregroundColor: color,
                                                           .paragraphStyle: style]
         let measured = (text as NSString).size(withAttributes: attributes)
